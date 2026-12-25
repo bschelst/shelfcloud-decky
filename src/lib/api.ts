@@ -66,17 +66,19 @@ export const fetchArtwork =
   guarded<[url: string, offset?: number],
           { ok: boolean; base64?: string; kind?: string; error?: string;
             offset?: number; total?: number }>("fetch_artwork", true);
+// Not in the background, both of these: the pictures of the next tile are in that
+// queue already, and a icon that waits too long is lost without a word.
 // Write an icon to disk and get its path back. Steam takes a shortcut icon as a file
 // PATH it reads each draw, so this slot must be a real file, which only Python makes.
 export const saveIcon =
   guarded<[game_id: number, data: string, kind: string, app_id: number],
-           { ok: boolean; path?: string; error?: string }>("save_icon", true);
+           { ok: boolean; path?: string; error?: string }>("save_icon");
 // Write an icon the backend fetches itself, named by URL. The preferred one: saveIcon
 // sends the image as base64 back over the socket unsliced, and a big icon could pass
 // the 4 MB cap and freeze the sync. naming it by URL costs a few bytes and no refetch.
 export const saveIconFromUrl =
   guarded<[game_id: number, url: string, app_id: number],
-           { ok: boolean; path?: string; error?: string }>("save_icon_from_url", true);
+           { ok: boolean; path?: string; error?: string }>("save_icon_from_url");
 // The account's shelves, and which one this device points at. asked fresh, not cached:
 // the shelf can change from the website or another device.
 export const getShelves =
@@ -111,7 +113,7 @@ export const installControllerLayout =
 // backend also takes a bare id and normalises it, safe if the two halves differ in version.
 export const recordShortcut =
   guarded<[key: string, app_id: number, name: string, options: string, art: string,
-           provider: string, url: string], unknown>("record_shortcut", true);
+           provider: string, url: string], unknown>("record_shortcut");   // not behind the pictures
 export const forgetShortcut = guarded<[key: string], unknown>("forget_shortcut", true);
 
 // app id -> which service that tile launches, for the library badge. Its own call

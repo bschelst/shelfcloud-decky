@@ -327,6 +327,13 @@ def _provider_default_layout(provider_key: str) -> Optional[str]:
 ARTWORK_USER_AGENT = (
     f"Shelfcloud/0.1 ({_hardware_label()}; +https://github.com/bschelst/shelfcloud)")
 ARTWORK_MAX_BYTES = 8 * 1024 * 1024
+# How long a picture may give NOTHING. Not the time for the whole download, a slow
+# line keeps going. A dead connection took the normal 20 seconds before, and the
+# tile stood still for all of it. After this the gateway gets asked.
+ARTWORK_STALL_SECONDS = 8
+# Pictures kept for their next slices: five of this tile, five of the next.
+ARTWORK_HELD_MAX = 12
+ARTWORK_HELD_CHARS = 48 * 1024 * 1024
 
 # Bumped to force one pass that re-selects every layout, ignoring the "leave a
 # user's own choice alone" rule. That rule can't tell a real choice from the
@@ -1171,11 +1178,15 @@ class Plugin:
 
         # A continuation of the image just sent, answered from memory: asking the
         # CDN again for MB we already hold would turn a fix into a new problem.
+        held = self._held_artwork(url)
         if offset:
-            held = getattr(self, "_artwork_part", None)
-            if held and held[0] == url:
-                return self._artwork_slice(held[1], held[2], offset)
+            if held:
+                return self._artwork_slice(*held, offset)
             return {"ok": False, "error": "image no longer held; fetch again"}
+        # The same game on a second service has the same pictures. Not for our own
+        # gateway: there an address can get an other picture later.
+        if held and not url.startswith(self._gateway() + "/"):
+            return self._artwork_slice(*held, 0)
 
         headers = {"User-Agent": ARTWORK_USER_AGENT}
         # Our own gateway needs the credential; a provider's CDN must never see it.
@@ -1202,10 +1213,27 @@ class Plugin:
 
         encoded = base64.b64encode(raw).decode()
         kind = "png" if content_type.endswith("png") else "jpg"
-        # Held so the follow-up slices do not re-download the same picture. One
-        # entry is enough: the caller finishes an image before the next.
-        self._artwork_part = (url, encoded, kind)
+        self._hold_artwork(url, encoded, kind)
         return self._artwork_slice(encoded, kind, 0)
+
+    def _held_artwork(self, url: str) -> Optional[tuple]:
+        """The (base64, kind) of a picture fetched a moment ago, or None."""
+        return getattr(self, "_artwork_held", {}).get(url)
+
+    def _hold_artwork(self, url: str, encoded: str, kind: str) -> None:
+        """Keep a picture for its follow-up slices, and for the icon.
+
+        This was one entry, but the frontend fetches three pictures at once. Every
+        picture that needed slices lost its rest to the next one, and was fetched
+        again through the gateway: 55 times in a sync of 57 tiles.
+        """
+        others = [(key, value) for key, value in
+                  getattr(self, "_artwork_held", {}).items() if key != url]
+        others = others[-(ARTWORK_HELD_MAX - 1):]
+        size = len(encoded) + sum(len(value[0]) for _, value in others)
+        while others and size > ARTWORK_HELD_CHARS:
+            size -= len(others.pop(0)[1][0])
+        self._artwork_held = {**dict(others), url: (encoded, kind)}
 
     @staticmethod
     def _artwork_slice(encoded: str, kind: str, offset: int) -> Dict:
@@ -1225,7 +1253,7 @@ class Plugin:
         Reads one byte over the limit so the caller can tell "at the limit" from
         "too big" without holding the whole thing in memory.
         """
-        with _open(url, headers=headers) as response:
+        with _open(url, headers=headers, timeout=ARTWORK_STALL_SECONDS) as response:
             content_type = response.headers.get("Content-Type", "")
             return content_type, response.read(ARTWORK_MAX_BYTES + 1)
 
@@ -1860,14 +1888,14 @@ class Plugin:
         # Usually already here. fetch_artwork holds the last image so its own
         # follow-up slices do not re-download it, and the icon is normally that same
         # image, fetched a moment ago. Going back to the CDN would download it twice.
-        held = getattr(self, "_artwork_part", None)
-        if held and held[0] == url:
+        held = self._held_artwork(url)
+        if held:
             try:
-                raw = base64.b64decode(held[1], validate=True)
+                raw = base64.b64decode(held[0], validate=True)
             except Exception:
                 raw = b""
             if raw:
-                return await self._store_icon(game_id, raw, held[2], app_id)
+                return await self._store_icon(game_id, raw, held[1], app_id)
 
         headers = {"User-Agent": ARTWORK_USER_AGENT}
         if url.startswith(self._gateway() + "/"):
@@ -2375,6 +2403,7 @@ class Plugin:
         self._last_sync = asyncio.get_event_loop().time()
         decky.logger.info("Sync: +%d -%d ~%d (tracked=%d)",
                           added, removed, updated, len(self._synced))
+        self._artwork_held = {}         # megabytes, and nobody needs them now
         return {"ok": True}
 
     # ---------------------------------------------------------------- status
@@ -2392,6 +2421,12 @@ class Plugin:
             provider = entry.get("provider") or "unknown"
             counts[provider] = counts.get(provider, 0) + 1
         return counts
+
+    def _game_count(self) -> int:
+        """How many games the tiles are for. A game on three services is one game
+        with three tiles. Web pages are no games."""
+        return len({key.split(":")[0] for key, entry in self._synced.items()
+                    if (entry or {}).get("provider") not in weburl.WEBSITE_PROVIDERS})
 
     def _detected_display(self) -> str:
         """What the panel shows under the scale dropdown.
@@ -2473,6 +2508,7 @@ class Plugin:
             "version": self._version(),
             "steam_id64": self._settings.get("steam_id64"),
             "tracked": len(self._synced),
+            "games": self._game_count(),
             "by_provider": self._provider_counts(),
             "browser": browser,
             "browsers": await asyncio.to_thread(browsers.detect_browsers),

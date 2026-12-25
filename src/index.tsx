@@ -524,7 +524,7 @@ function Content() {
     // would climb with the count, and adding games doesnt change how many are
     // playable.
     if (totalWhenSyncStarted.current === null) {
-      totalWhenSyncStarted.current = (owned ?? 0) + (status?.tracked ?? 0);
+      totalWhenSyncStarted.current = (owned ?? 0) + (status?.games ?? status?.tracked ?? 0);
     }
     const timer = window.setInterval(() => {
       void getStatus().then(setStatus).catch(() => {});
@@ -768,14 +768,15 @@ function Content() {
             }
           >
             <LibrarySummary
-              synced={status.tracked}
+              synced={status.games ?? status.tracked}
+              tiles={status.tracked}
               // Named only when this device is on a shelf. Shared is null, and
               // there the account-wide total is the right compare.
               shelfName={activeShelf?.name ?? null}
               shelfGames={activeShelf?.games ?? null}
               available={busy && totalWhenSyncStarted.current !== null
                 ? totalWhenSyncStarted.current
-                : (owned ?? 0) + status.tracked}
+                : (owned ?? 0) + (status.games ?? status.tracked)}
               byProvider={status.by_provider}
               progress={busy ? progress : null}
               // The count is never 0/0 now (a settled library counts its walk), so
@@ -911,7 +912,8 @@ function Content() {
           />
           <AboutSection
             version={status.version || "unknown"}
-            tracked={status.tracked}
+            games={status.games ?? status.tracked}
+            tiles={status.tracked}
             signedOut={signedOut}
             deviceName={shelves?.ok ? shelves.device_name : null}
           />
@@ -928,7 +930,9 @@ function Content() {
 
 /** What to say when games appear on their own. Names the game when there is
  *  one; beyond a few, names would overflow the toast, so it counts instead. */
-function newGamesToast(names: string[]) {
+function newGamesToast(tiles: string[]) {
+  // a game on three services is one game here, not three times its name
+  const names = [...new Set(tiles)];
   if (names.length === 1) {
     return { title: "Added to your library", body: names[0],
              logo: <NotificationLogo /> };

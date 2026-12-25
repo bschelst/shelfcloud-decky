@@ -187,7 +187,7 @@ def test_saving_by_url_reuses_the_image_already_held(tmp_path):
     second download per game for nothing."""
     instance = plugin(tmp_path)
     url = "https://cdn.example/held.png"
-    instance._artwork_part = (url, base64.b64encode(REAL_PNG).decode(), "png")
+    instance._artwork_held = {url: (base64.b64encode(REAL_PNG).decode(), "png")}
 
     def refuse(self, *args, **kwargs):
         raise AssertionError("re-downloaded an image it already held")
@@ -204,8 +204,8 @@ def test_a_held_image_for_a_different_url_is_not_used(tmp_path):
     """One entry, keyed by url. Writing the WRONG picture is worse than
     downloading the right one twice."""
     instance = plugin(tmp_path)
-    instance._artwork_part = ("https://cdn.example/other.png",
-                              base64.b64encode(b"not-this-one").decode(), "png")
+    instance._artwork_held = {"https://cdn.example/other.png":
+                              (base64.b64encode(b"not-this-one").decode(), "png")}
 
     with mock.patch.object(main.Plugin, "_fetch_image",
                            lambda self, url, headers: ("image/png", REAL_PNG)):

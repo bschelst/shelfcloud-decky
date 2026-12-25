@@ -9,7 +9,7 @@
 // Every tile of ours carries `--game-id N`, so shortcuts.vdf can say which game
 // each belongs to. These tests cover what is done with that answer.
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { syncLibrary } from "../../src/lib/sync";
 import type { DesiredGame } from "../../src/lib/types";
@@ -235,5 +235,47 @@ describe("a stray Steam no longer has", () => {
 
     expect(cb.record.mock.calls.some((c) => c[1] === 4242)).toBe(true);
     delete (globalThis as Record<string, unknown>).window;
+  });
+});
+
+describe("rows for tiles Steam does not have", () => {
+  const alive = (...ids: number[]) => {
+    (globalThis as Record<string, unknown>).window = { appStore: {
+      GetAppOverviewByAppID: (id: number) => (ids.includes(id) ? {} : null),
+    } };
+  };
+  afterEach(() => { delete (globalThis as Record<string, unknown>).window; });
+
+  it("are not removed, that took the whole deadline", async () => {
+    alive(111);
+    vi.mocked(strayShortcuts).mockResolvedValue({
+      ok: true, shortcuts: [{ game_id: 1196, app_ids: [111, 222, 333], keep: 111 }],
+    } as never);
+    await syncLibrary([GAME], {}, callbacks());
+    expect(removed).toEqual([]);
+    expect(added).toBe(0);
+  });
+
+  it("do not cost us the one living twin", async () => {
+    alive(222);
+    vi.mocked(strayShortcuts).mockResolvedValue({
+      ok: true, shortcuts: [{ game_id: 1196, app_ids: [111, 222], keep: 111 }],
+    } as never);
+    await syncLibrary([GAME], {}, callbacks());
+    expect(removed).toEqual([]);
+    expect(added).toBe(0);
+  });
+
+  it("leave our own living tile alone when the file does not know it yet", async () => {
+    alive(222, 333);
+    vi.mocked(strayShortcuts).mockResolvedValue({
+      ok: true, shortcuts: [{ game_id: 1196, app_ids: [111, 222], keep: 111 }],
+    } as never);
+    const tracked = {
+      "1196": { app_id: 333, name: "Ad Infinitum (Boosteroid)", launch: GAME.options, art: "x" },
+    };
+    await syncLibrary([GAME], tracked, callbacks());
+    expect(tracked["1196"].app_id).toBe(333);
+    expect(added).toBe(0);
   });
 });

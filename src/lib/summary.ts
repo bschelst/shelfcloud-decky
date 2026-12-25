@@ -11,6 +11,17 @@ export function plural(n: number, singular: string): string {
 }
 
 /**
+ * The words beside the big number in the panel. Games and tiles are counted
+ * apart: "709 of 760 games" was tiles plus games, and made no sense to anybody.
+ */
+export function librarySummary(games: number, tiles: number, available: number): string {
+  const head = available > games
+    ? `of ${available} ${plural(available, "game")}`
+    : plural(games, "game");
+  return `${head}, ${tiles} ${plural(tiles, "tile")}`;
+}
+
+/**
  * The one-line result shown when a sync finishes. `total` must be the WHOLE
  * library -- added, unchanged and skipped alike. It shipped once as
  * "385 games -- 385 added (7 skipped)", where the 7 were not inside of the 385.
@@ -26,7 +37,7 @@ export function syncSummary(
   if (result.cancelled) {
     return `Stopped — ${changeSummary(result)}${skippedNote}`;
   }
-  return `${total} ${plural(total, "game")} — ${changeSummary(result)}${skippedNote}`;
+  return `${total} ${plural(total, "tile")} — ${changeSummary(result)}${skippedNote}`;
 }
 
 /**

@@ -120,6 +120,36 @@ describe("ordering", () => {
   });
 });
 
+describe("the next tile's pictures", () => {
+  const pair = [1, 2].map((id) => ({
+    ...GAME, game_id: id, artwork: { capsule: `https://cdn.test/${id}.jpg` },
+  }));
+  const asked = () => vi.mocked(fetchArtwork).mock.calls.map(([url]) => url);
+
+  it("are fetched before that tile is made, and only once", async () => {
+    const at: string[] = [];
+    const apps = (globalThis as never as { SteamClient: { Apps: Record<string, unknown> } }).SteamClient.Apps;
+    let id = 100;
+    apps.AddShortcut = vi.fn(async () => { at.push(asked().join()); id += 1; return id; });
+
+    const result = await syncLibrary(pair, {}, callbacks());
+
+    expect(result.added).toBe(2);
+    expect(at[1]).toContain("https://cdn.test/2.jpg");
+    expect(asked().filter((url) => url === "https://cdn.test/2.jpg")).toHaveLength(1);
+  });
+
+  it("are left alone after a cancel", async () => {
+    let made = 0;
+    const apps = (globalThis as never as { SteamClient: { Apps: Record<string, unknown> } }).SteamClient.Apps;
+    apps.AddShortcut = vi.fn(async () => { made += 1; return 100 + made; });
+
+    await syncLibrary(pair, {}, { ...callbacks(), shouldStop: () => made >= 1 });
+
+    expect(asked()).not.toContain("https://cdn.test/2.jpg");
+  });
+});
+
 describe("concurrency", () => {
   it("overlaps the downloads instead of queuing them", async () => {
     await syncLibrary([GAME], {}, callbacks());
@@ -223,10 +253,11 @@ describe("resilience", () => {
     // stop is checked between tiles, not mid-tile: a half-made tile (shortcut +
     // art + collection entry) would leave a nameless orphan.
     const games = [GAME, { ...GAME, game_id: 2 }, { ...GAME, game_id: 3 }];
-    let seen = 0;
+    const recorded = vi.fn(async () => {});
     const result = await syncLibrary(games, {}, {
       ...callbacks(),
-      shouldStop: () => seen++ >= 2,     // allow two, stop before the third
+      record: recorded,
+      shouldStop: () => recorded.mock.calls.length >= 2,   // stop before the third
     });
 
     expect(result.cancelled).toBe(true);

@@ -88,7 +88,8 @@ export interface Status {
   // plugin version, read from package.json. "unknown" when it could not be read.
   version?: string;
   steam_id64?: string | null;
-  tracked: number;
+  tracked: number;              // tiles
+  games?: number;               // games, each has a tile per service
   browser: Browser | null;
   browsers: Browser[];
   // offered when `browsers` is empty; already-installed ones are filtered out.

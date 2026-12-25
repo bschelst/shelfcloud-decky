@@ -5,17 +5,19 @@ import { FC } from "react";
 import { FaInfoCircle } from "react-icons/fa";
 
 import { Collapsible } from "./Collapsible";
+import { plural } from "../lib/summary";
 import { theme } from "../lib/theme";
 
 interface AboutSectionProps {
   version: string;
-  tracked: number;
+  games: number;
+  tiles: number;
   signedOut: boolean;
   deviceName?: string | null;
 }
 
 export const AboutSection: FC<AboutSectionProps> = ({
-  version, tracked, signedOut, deviceName,
+  version, games, tiles, signedOut, deviceName,
 }) => (
   <Collapsible title="About" icon={<FaInfoCircle size={14} />}>
     <PanelSectionRow>
@@ -24,7 +26,9 @@ export const AboutSection: FC<AboutSectionProps> = ({
       </Field>
     </PanelSectionRow>
     <PanelSectionRow>
-      <Field label="Games synced" bottomSeparator="none">{tracked}</Field>
+      <Field label="Games synced" bottomSeparator="none">
+        {`${games} (${tiles} ${plural(tiles, "tile")})`}
+      </Field>
     </PanelSectionRow>
     <PanelSectionRow>
       <Field label="Signed in" bottomSeparator="none">

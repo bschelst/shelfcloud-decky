@@ -4,7 +4,7 @@
 // ~300px panel a big figure and a bar read better than a pie of two numbers.
 // The bar doubles as the live sync progress.
 
-import { plural } from "../lib/summary";
+import { librarySummary } from "../lib/summary";
 import { theme } from "../lib/theme";
 import { KNOWN_PROVIDERS, providerLabel } from "../lib/types";
 
@@ -17,7 +17,10 @@ const BAR_IDLE = `linear-gradient(90deg, ${theme.accent}, ${theme.accentText})`;
 const BAR_WORKING = `linear-gradient(90deg, ${theme.accentText}, #bfe0ff)`;
 
 export interface LibrarySummaryProps {
+  /** Games on this device. */
   synced: number;
+  /** Their tiles, one per service. */
+  tiles: number;
   /** Total playable games available to add (owned + free). */
   available: number;
   /** The shelf this device shows, when it is on one. See below. */
@@ -31,7 +34,7 @@ export interface LibrarySummaryProps {
 }
 
 export function LibrarySummary({
-  synced, available, shelfName, shelfGames, byProvider, progress, progressLabel,
+  synced, tiles, available, shelfName, shelfGames, byProvider, progress, progressLabel,
 }: LibrarySummaryProps) {
   const working = typeof progress === "number";
 
@@ -69,9 +72,7 @@ export function LibrarySummary({
             // Both halves, so the total adds up: 3 on Bart + 3 shared is 6.
             // "6 on Bart" would be false about a shelf the user knows holds 3.
             ? `${onShelfCount} on ${shelfName} + ${sharedCount} shared`
-            : available > synced
-              ? `of ${available} ${plural(available, "game")}`
-              : `${plural(synced, "game")} in your library`}
+            : librarySummary(synced, tiles, available)}
         </div>
       </div>
 

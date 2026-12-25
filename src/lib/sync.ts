@@ -320,16 +320,40 @@ function applyControllerConfig(
     // AddShortcut, and without the wait the call lands before Steam knows the app
     // and selects nothing.
     const tryApply = (attempt: number) => {
-      if (inStore() || attempt >= 10) apply();
-      else setTimeout(() => tryApply(attempt + 1), 500);
+      // Often, it is only a lookup. At 500 ms nearly every new tile waited longer
+      // then needed. Still five seconds in total.
+      if (inStore() || attempt >= 50) apply();
+      else setTimeout(() => tryApply(attempt + 1), 100);
     };
     tryApply(0);
   });
 }
 
+type Picture = Awaited<ReturnType<typeof fetchSlot>>;
+
+// The downloads of one tile. Apart from putting them on, so they can start
+// before the tile exists. None of these can reject, see fetchArtworkBase64.
+interface TileArt {
+  capsule: Promise<Picture>;
+  background: Promise<Picture[]>;
+  icon: Promise<Picture>;
+}
+
+function startArt(game: DesiredGame): TileArt {
+  return {
+    // first in the queue, it is the one people see
+    capsule: fetchSlot(game, VISIBLE_SLOT[0]),
+    background: Promise.all(BACKGROUND_SLOTS.map(([slot]) => fetchSlot(game, slot))),
+    icon: fetchSlot(game, "icon"),
+  };
+}
+
 async function applyArtwork(
   appId: number, game: DesiredGame,
   turn: { abandoned: boolean } = { abandoned: false },
+  art: TileArt = startArt(game),
+  // Called when this tile has all its pictures, so the next one can start.
+  onDownloaded?: () => void,
 ): Promise<ArtworkOutcome> {
   let applied = 0;
 
@@ -352,13 +376,10 @@ async function applyArtwork(
 
   const [visibleSlot, visibleType] = VISIBLE_SLOT;
 
-  // Started before the capsule is awaited, so these download during it.
-  const background = Promise.all(BACKGROUND_SLOTS.map(([slot]) => fetchSlot(game, slot)));
-  // Downloads with the others but NOT in BACKGROUND_SLOTS: that list goes to Steam
-  // as library assets, and an icon is a file path, applied further down.
-  const iconFetch = fetchSlot(game, "icon");
-
-  const capsule = await fetchSlot(game, visibleSlot);
+  // The icon is NOT in the background slots: that list goes to Steam as library
+  // assets, and an icon is a file path, applied further down.
+  const { background, icon: iconFetch } = art;
+  const capsule = await art.capsule;
 
   // A website tile's capsule is drawn here with its own name on it. The gateway
   // ships ONE nameless capsule for all of them, so a shelf is a wall of identical
@@ -432,6 +453,7 @@ async function applyArtwork(
   // menu and the switcher showed a black blob with letters (Fortnite on GFN).
   const logoIndex = BACKGROUND_SLOTS.findIndex(([slot]) => slot === "logo");
   const ownIcon = await iconFetch;
+  if (!turn.abandoned) onDownloaded?.();
   const squared = !ownIcon && visibleImage ? await renderSquareIcon(visibleImage) : undefined;
   const iconImage = ownIcon
     ?? squared
@@ -547,8 +569,20 @@ async function adoptStrayShortcuts(
     // game id is only safe for an older backend that never makes more than one
     // tile per game.
     const key = entry.key ?? String(entry.game_id);
-    const extras = (Array.isArray(entry.app_ids) ? entry.app_ids : [])
-      .filter((id) => typeof id === "number" && id !== entry.keep);
+    // Only tiles Steam really has. The file is written lazy, and it is read for
+    // every Steam account on the device, so most of it can be long gone: 1440 of
+    // 2207 rows on one Deck. Clearing those took the whole deadline, 20 seconds
+    // on every sync, and never got to the one real twin.
+    const store = steam().appStore;
+    const inSteam = (id: number) => !store?.GetAppOverviewByAppID
+      || !!store.GetAppOverviewByAppID(id);
+    const ids = (Array.isArray(entry.app_ids) ? entry.app_ids : [])
+      .filter((id): id is number => typeof id === "number" && inSteam(id));
+    // The one to keep can be gone too. Then a living twin takes its place, else
+    // we would delete the only tile there is.
+    const keep = inSteam(entry.keep) ? entry.keep : ids[0];
+    if (keep === undefined) continue;
+    const extras = ids.filter((id) => id !== keep);
 
     for (const appId of extras) {
       if (abandoned.abandoned) return;
@@ -562,25 +596,21 @@ async function adoptStrayShortcuts(
     }
 
     if (abandoned.abandoned) return;
-    // A tile removed from running Steam but still sitting in shortcuts.vdf would
-    // be re-adopted here, then removed again as unwanted, on EVERY sync - Steam
-    // writes the file lazily, so a RemoveShortcut does not clear it at once. That
-    // is the loop that never settles, and the reason collections come up empty:
-    // the tiles never stay put long enough to file. appStore is the live truth -
-    // an id it does not know is already gone from Steam, so do not adopt it; the
-    // file catches up on Steam's own next write. Only when appStore is actually
-    // there to ask: with no store (Steam not ready) fall back to adopting, or a
+    // `keep` is a living tile here, see above. Adopting a dead one made a loop
+    // that never settled: adopted, removed as unwanted, and still in the file at
+    // the next sync. Without a store (Steam not ready) we adopt anyway, or a
     // momentary gap would strand every stray.
-    const liveStore = steam().appStore;
-    if (liveStore?.GetAppOverviewByAppID
-        && !liveStore.GetAppOverviewByAppID(entry.keep)) continue;
     const known = tracked[key];
-    if (known && known.app_id === entry.keep) continue;     // already agreed
+    if (known && known.app_id === keep) continue;     // already agreed
+    // Ours is alive but too new for the file. It stays ours, the next sync sees
+    // both and takes the other one away.
+    if (known && store?.GetAppOverviewByAppID
+        && store.GetAppOverviewByAppID(known.app_id)) continue;
 
     // Either untracked, or tracked against a tile that is now gone. Adopt the
     // survivor so the main loop updates it rather than adding another.
     const adopted: TrackedShortcut = {
-      app_id: entry.keep,
+      app_id: keep,
       name: known?.name ?? "",
       launch: known?.launch ?? "",
       art: "",            // unknown; let the next pass re-apply artwork opnieuw
@@ -591,7 +621,7 @@ async function adoptStrayShortcuts(
       // the tile already had rather than blanking it. The next full sync fills
       // the artwork in from the gateway.
       await withTimeout(
-        callbacks.record(key, entry.keep, adopted.name,
+        callbacks.record(key, keep, adopted.name,
                          adopted.launch, "", entry.provider ?? "", "", ""),
         undefined, RPC_TIMEOUT);
     } catch {
@@ -793,8 +823,31 @@ export async function syncLibrary(
     ...desired.filter((g) => !WEBSITE_PROVIDERS.has(g.provider)),
   ];
 
+  // The pictures of the NEXT new tile, fetched while Steam is busy with this one.
+  // One tile ahead and not more, all of it goes over the same small socket.
+  let ahead: { key: string; art: TileArt } | undefined;
+  const takeArt = (game: DesiredGame): TileArt => {
+    const ready = ahead?.key === trackingKey(game) ? ahead.art : undefined;
+    ahead = undefined;
+    return ready ?? startArt(game);
+  };
+  const lookAhead = (from: number) => {
+    if (callbacks.shouldStop?.()) return;
+    const next = ordered.slice(from + 1).find((g) => {
+      const tile = trackedFor(tracked, g);
+      return !tile || gone(tile);
+    });
+    if (next) ahead = { key: trackingKey(next), art: startArt(next) };
+  };
+
+  // A tracked tile that Steam does not have anymore is made again too.
+  const gone = (tile: TrackedShortcut) => {
+    const live = steam().appStore;
+    return !!live?.GetAppOverviewByAppID && !live.GetAppOverviewByAppID(tile.app_id);
+  };
+
   await phase(`tiles (${ordered.length} desired)`);
-  for (const game of ordered) {
+  for (const [position, game] of ordered.entries()) {
     const mandatory = WEBSITE_PROVIDERS.has(game.provider);
     if (!mandatory && callbacks.shouldStop?.()) {
       result.cancelled = true;
@@ -807,12 +860,7 @@ export async function syncLibrary(
     // Treat it as absent so a fresh tile is made and recorded over the dead id.
     // appStore is the live truth; only act when it is actually there to ask, or a
     // momentary gap while Steam loads would re-add everything.
-    if (existing) {
-      const live = steam().appStore;
-      if (live?.GetAppOverviewByAppID && !live.GetAppOverviewByAppID(existing.app_id)) {
-        existing = undefined;
-      }
-    }
+    if (existing && gone(existing)) existing = undefined;
     const title = shortcutTitle(game);
     const art = artworkFingerprint(game);
     scanning(game.name);
@@ -828,6 +876,8 @@ export async function syncLibrary(
       const finished = await withTimeout((async () => {
       if (!existing) {
         step("Adding", game.name);
+        // now already, and not after the layout: they download during those calls
+        const pictures = takeArt(game);
         // 0 on timeout, which the check below already treats as a refusal.
         const appId = await withTimeout(SteamClient.Apps.AddShortcut(
           title, game.exe, START_DIR, game.options,
@@ -856,7 +906,8 @@ export async function syncLibrary(
         // whose capsule failed but whose hero and logo went on counts as done: a
         // blank tile with a full detail page, never retried.
         if (turn.abandoned) return false;
-        const appliedNew = await applyArtwork(appId, game, turn);
+        const appliedNew = await applyArtwork(appId, game, turn, pictures,
+                                              () => lookAhead(position));
         if (appliedNew.applied === 0) artUnavailable.add(game.game_id);
         // Same guard as the update path: an unsettled logo leaves the fingerprint
         // empty so the next sync retries -- but bounded, see logoRecorded.
