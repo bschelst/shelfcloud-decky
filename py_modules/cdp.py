@@ -133,14 +133,17 @@ class _WebSocket:
             pass
 
 
-def evaluate(ws_url: str, expression: str, timeout: float = 15.0) -> Any:
-    """Run JS in a page and return its value."""
+def evaluate(ws_url: str, expression: str, timeout: float = 15.0,
+             user_gesture: bool = False) -> Any:
+    """Run JS in a page and return its value. With `user_gesture` the page treats
+    what the script does as done by the user."""
     ws = _WebSocket(ws_url, timeout=timeout)
     try:
         ws.send_text(json.dumps({
             "id": 1,
             "method": "Runtime.evaluate",
-            "params": {"expression": expression, "awaitPromise": True, "returnByValue": True},
+            "params": {"expression": expression, "awaitPromise": True, "returnByValue": True,
+                       "userGesture": user_gesture},
         }))
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:

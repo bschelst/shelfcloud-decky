@@ -36,7 +36,7 @@ import display  # noqa: E402
 import weburl  # noqa: E402
 import cdp  # noqa: E402
 from autoplay import (  # noqa: E402
-    CLICK_PLAY_JS, PLAY_WORDS, DENY_WORDS, DENY_PHRASES,
+    CLICK_INSTALL_JS, CLICK_PLAY_JS, INSTALL_WORDS, PLAY_WORDS, DENY_WORDS, DENY_PHRASES,
     IS_STREAMING_JS, LIST_CANDIDATES_JS, PROVIDERS, STREAM_STATS_JS,
     provider_profile,
 )
@@ -51,6 +51,9 @@ CDP_PORT = 9223
 USER_AGENT = "Shelfcloud-Launcher/0.1 (+https://github.com/bschelst/shelfcloud)"
 PAGE_TIMEOUT = 45.0
 CLICK_TIMEOUT = 60.0
+# Looks without a Play button before Install gets pressed, about eight seconds. The
+# page fills in bit by bit, and Play always wins.
+INSTALL_AFTER_LOOKS = 5
 
 # Wait for a first frame before giving up on measuring. Generous, a queue on a
 # busy evening is minutes. Runs next to the session so it costs nothing.
@@ -582,18 +585,33 @@ def _click_fullscreen_if_needed(ws_url, timeout=15):
         time.sleep(1.5)
 
 
+def _read_hit(result):
+    """What a click script found, or None. It answers JSON, or 'not-found'."""
+    if not isinstance(result, str):
+        return None
+    try:
+        hit = json.loads(result)
+    except json.JSONDecodeError:
+        return None
+    return hit if isinstance(hit, dict) and "clicked" in hit else None
+
+
 def try_autoplay(url: str, provider: str = "") -> None:
     """Press Play once the game page is up. Best effort — never fatal.
 
     If anything here fails the user just presses Play themselves, same as before.
     """
     profile = provider_profile(provider)
-    click_js = CLICK_PLAY_JS % {
-        "words": json.dumps(PLAY_WORDS),
-        "deny": json.dumps(DENY_WORDS),
-        "deny_phrases": json.dumps(DENY_PHRASES),
-        "selectors": json.dumps(profile["selectors"]),
-    }
+    def play_js(on_top: bool) -> str:
+        return CLICK_PLAY_JS % {
+            "words": json.dumps(PLAY_WORDS),
+            "deny": json.dumps(DENY_WORDS),
+            "deny_phrases": json.dumps(DENY_PHRASES),
+            "selectors": json.dumps(profile["selectors"]),
+            "on_top": json.dumps(on_top),
+        }
+
+    click_js = play_js(False)
 
     # How to spot the game's page. The host we asked for is the right default
     # (Xbox localises by path, so its host stays put). A provider that redirects
@@ -610,6 +628,12 @@ def try_autoplay(url: str, provider: str = "") -> None:
     if not ws_url:
         return
 
+    install_js = (CLICK_INSTALL_JS % {"words": json.dumps(INSTALL_WORDS),
+                                      "deny_phrases": json.dumps(DENY_PHRASES)}
+                  if profile.get("install") else "")
+    looks = 0
+    installed = False
+
     deadline = time.monotonic() + CLICK_TIMEOUT
     while time.monotonic() < deadline:
         try:
@@ -625,21 +649,34 @@ def try_autoplay(url: str, provider: str = "") -> None:
                       "so this is a one-off. Games launch straight in afterwards.")
                 return
 
-            result = cdp.evaluate(ws_url, click_js)
-            if isinstance(result, str):
-                try:
-                    hit = json.loads(result)
-                except (json.JSONDecodeError, TypeError):
-                    hit = None
-                if isinstance(hit, dict) and "clicked" in hit:
-                    cdp.dispatch_click(ws_url, hit["x"], hit["y"])
+            hit = _read_hit(cdp.evaluate(ws_url, click_js))
+            if hit:
+                cdp.dispatch_click(ws_url, hit["x"], hit["y"])
+                log(f"clicked:{hit['clicked']}")
+                _click_fullscreen_if_needed(ws_url)
+                return
+
+            # No Play. One time Install, and then keep looking: Play can come
+            # after it, or the stream starts by itself.
+            looks += 1
+            if install_js and not installed and looks > INSTALL_AFTER_LOOKS:
+                # before the call: when the answer gets lost it can be pressed
+                # already, and twice is worse then not
+                installed = True
+                hit = _read_hit(cdp.evaluate(ws_url, install_js, user_gesture=True))
+                installed = bool(hit)
+                if hit:
                     log(f"clicked:{hit['clicked']}")
-                    _click_fullscreen_if_needed(ws_url)
-                    return
+                    click_js = play_js(True)
+                    deadline = time.monotonic() + CLICK_TIMEOUT
         except cdp.CDPError as exc:
             # Page may still be loading, or navigating between documents.
             log(f"waiting for Play ({exc})")
         time.sleep(1.5)
+
+    if installed:
+        log(f"pressed Install on {profile['label']}, the rest is up to its page")
+        return
 
     # We never accept a consent dialog for the user. A fresh profile shows a
     # cookie or terms dialog, and clicking an agreement for someone is not our

@@ -6,9 +6,14 @@ CLICK_PLAY_JS = """
   const words = %(words)s;
   const selectors = %(selectors)s;
 
+  // After Install there can be a dialog over the page. The click goes to a place
+  // and not to an element, so then the button must be really on top there.
+  const onTop = %(on_top)s;
   const visible = (el) => {
     const box = el.getBoundingClientRect();
-    return box.width > 0 && box.height > 0;
+    if (!(box.width > 0 && box.height > 0)) return false;
+    return !onTop || el.contains(document.elementFromPoint(
+      box.x + box.width / 2, box.y + box.height / 2));
   };
 
   // A play control's label is its FIRST LINE. Providers hang a second line off
@@ -205,6 +210,10 @@ DENY_PHRASES = [
     "free to play", "play to earn", "pay to play", "cross play",
     "couch play", "local play", "online play", "co op play",
     "play store", "google play", "play pass", "play together",
+    # what comes when the storage is full, that is a shop
+    "storage", "opslag", "speicher", "stockage", "almacenamiento",
+    "archiviazione", "armazenamento", "lagring", "tallennus", "pamięci",
+    "depolama", "хранилищ", "сховищ", "ストレージ", "存储", "儲存", "저장",
     "how to play", "ways to play", "learn to play", "ready to play",
     "gratis spelen", "samen spelen", "hoe te spelen",
     # Luna's top nav is a <div role=button>, so it lands in the button group.
@@ -289,6 +298,47 @@ LIST_CANDIDATES_JS = """
 
 # Provider profiles. The signed_out checks look at the URL or the DOM, not the
 # text on purpose: the wording is localised, but the login URL and routing are not.
+# GeForce NOW has games you install first, on your storage there. Their page has
+# Install in the place of Play. The whole first line has to be this word, much
+# stricter than for Play: "Upgrade storage" is the button next to it, and that one
+# sells. A price on the button is a no too.
+INSTALL_WORDS = [
+    "install", "install now", "installeren", "installer", "installieren",
+    "instalar", "installa", "installera", "installér", "installere", "asenna",
+    "zainstaluj", "instaluj", "nainstalovat", "instalovat", "instalează",
+    "telepítés", "yükle", "kur", "установить", "встановити",
+    "インストール", "安装", "安裝", "설치",
+]
+
+# This one presses by itself, and gives no place back to click on. Between looking
+# and clicking the page can move, and then the click was on the button that sells.
+# Two Install buttons is a no as well: one of them is for an other game.
+CLICK_INSTALL_JS = """
+(() => {
+  const words = %(words)s;
+  const deny = %(deny_phrases)s;
+  const found = [...document.querySelectorAll('button, [role=button]')].filter((el) => {
+    const r = el.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) return false;
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+    if (el.checkVisibility
+        && !el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) return false;
+    const text = (el.innerText || '').trim().toLowerCase();
+    if (!words.includes(text.split('\\n')[0].trim())) return false;
+    return !/[€$£¥]|\\d[.,]\\d\\d(?!\\d)|upgrade/.test(text) && !deny.some((p) => text.includes(p));
+  });
+  if (found.length !== 1) return 'not-found';
+  const el = found[0];
+  el.scrollIntoView({block: 'center', behavior: 'instant'});
+  const r = el.getBoundingClientRect();
+  if (!el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2))) {
+    return 'not-found';
+  }
+  el.click();
+  return JSON.stringify({clicked: 'install'});
+})()
+"""
+
 PROVIDERS = {
     "boosteroid": {
         "label": "Boosteroid",
@@ -309,6 +359,7 @@ PROVIDERS = {
         "label": "GeForce NOW",
         "signed_out": "location.hash.includes('loginwall')",
         "selectors": ["button[aria-label*='Play' i]"],
+        "install": True,
         "setup_url": "https://play.geforcenow.com/",
     },
     "amazon_luna": {
