@@ -36,7 +36,8 @@ import display  # noqa: E402
 import weburl  # noqa: E402
 import cdp  # noqa: E402
 from autoplay import (  # noqa: E402
-    CLICK_INSTALL_JS, CLICK_PLAY_JS, INSTALL_WORDS, PLAY_WORDS, DENY_WORDS, DENY_PHRASES,
+    CLICK_INSTALL_JS, CLICK_PLAY_JS, CLICK_STORAGE_JS, INSTALL_WORDS, PLAY_WORDS,
+    STORAGE_WORDS, DENY_WORDS, DENY_PHRASES,
     IS_STREAMING_JS, LIST_CANDIDATES_JS, PROVIDERS, STREAM_STATS_JS,
     provider_profile,
 )
@@ -596,6 +597,27 @@ def _read_hit(result):
     return hit if isinstance(hit, dict) and "clicked" in hit else None
 
 
+def is_same_site(address, marker: str) -> bool:
+    """Whether the page is still on the site of the game.
+
+    A sign-in or a shop can take it to an other one, and there is nothing for us
+    to press there. An other name of the same site is fine.
+    """
+    try:
+        parts = urllib.parse.urlsplit(str(address))
+        host = parts.hostname or ""
+    except ValueError:
+        return False
+    if parts.scheme != "https":
+        return False
+    # one site in many countries, like luna.amazon.co.uk
+    if marker.endswith("."):
+        return host.startswith(marker) and all(
+            2 <= len(word) <= 3 for word in host[len(marker):].split("."))
+    site = ".".join(marker.split(".")[-2:])
+    return host == site or host.endswith("." + site)
+
+
 def try_autoplay(url: str, provider: str = "") -> None:
     """Press Play once the game page is up. Best effort — never fatal.
 
@@ -631,12 +653,19 @@ def try_autoplay(url: str, provider: str = "") -> None:
     install_js = (CLICK_INSTALL_JS % {"words": json.dumps(INSTALL_WORDS),
                                       "deny_phrases": json.dumps(DENY_PHRASES)}
                   if profile.get("install") else "")
+    storage_js = CLICK_STORAGE_JS % {"words": json.dumps(STORAGE_WORDS),
+                                     "deny_phrases": json.dumps(DENY_PHRASES)}
+    stored = False
     looks = 0
     installed = False
 
     deadline = time.monotonic() + CLICK_TIMEOUT
     while time.monotonic() < deadline:
         try:
+            if not is_same_site(cdp.evaluate(ws_url, "location.href"), marker):
+                time.sleep(1.5)
+                continue
+
             if cdp.evaluate(ws_url, IS_STREAMING_JS):
                 log("already streaming")
                 return
@@ -668,6 +697,13 @@ def try_autoplay(url: str, provider: str = "") -> None:
                 if hit:
                     log(f"clicked:{hit['clicked']}")
                     click_js = play_js(True)
+                    deadline = time.monotonic() + CLICK_TIMEOUT
+            elif installed and not stored:
+                stored = True              # same as with Install, never twice
+                hit = _read_hit(cdp.evaluate(ws_url, storage_js, user_gesture=True))
+                stored = bool(hit)
+                if hit:
+                    log("clicked:continue, storage for one session")
                     deadline = time.monotonic() + CLICK_TIMEOUT
         except cdp.CDPError as exc:
             # Page may still be loading, or navigating between documents.

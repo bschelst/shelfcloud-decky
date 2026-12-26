@@ -285,11 +285,13 @@ STREAM_STATS_JS = """
 LIST_CANDIDATES_JS = """
 (() => {
   const out = [];
-  for (const el of document.querySelectorAll('button, a, [role=button]')) {
+  for (const el of document.querySelectorAll('button, [role=button]')) {
+    // the menu on top has the name of the person in it
+    if (el.closest('header, nav, [role=banner], [role=navigation]')) continue;
     const box = el.getBoundingClientRect();
     if (box.width <= 0 || box.height <= 0) continue;
     const line = (el.innerText || '').split('\\n')[0].trim();
-    if (!line || line.length > 40) continue;
+    if (!line || line.length > 40 || line.includes('@')) continue;
     out.push(el.tagName.toLowerCase() + ':' + line);
   }
   return out;
@@ -336,6 +338,62 @@ CLICK_INSTALL_JS = """
   }
   el.click();
   return JSON.stringify({clicked: 'install'});
+})()
+"""
+
+# After Install comes a window with two kinds of storage: for one session, or one
+# that stays and costs money. Continue is the first one. That word is on a lot of
+# windows, so it only counts in a box that is really about this choice, and the
+# caller only looks after it pressed Install.
+STORAGE_WORDS = [
+    "continue", "doorgaan", "verder", "verdergaan", "weiter", "fortfahren", "continuer",
+    "continuar", "continua", "fortsätt", "fortsett", "fortsæt", "jatka", "kontynuuj",
+    "pokračovat", "pokračovať", "continuă", "folytatás", "devam", "devam et",
+    "продолжить", "продовжити", "続行", "続ける", "继续", "繼續", "계속",
+]
+
+CLICK_STORAGE_JS = """
+(() => {
+  const words = %(words)s;
+  const deny = %(deny_phrases)s;
+  const about = (text) => (/single[\\s-]*session/.test(text) && /persistent/.test(text))
+    || (/\\d\\s*(gb|go|гб)\\s*$/m.test(text) && /\\d\\s*(tb|to|тб)\\s*$/m.test(text));
+  // the button has to be in the column of the small storage alone. One button for
+  // the two of them can go on with the one that costs money
+  const small = /single[\\s-]*session|\\d\\s*(gb|go|гб)\\s*$/m;
+  const costs = /persistent|\\d\\s*(tb|to|тб)\\s*$|upgrade|[€$£¥₹₩₺₽₴]|\\d[.,]\\d\\d(?!\\d)|zł|\\d\\s*kr/m;
+  const inChoice = (el) => {
+    let own = false;
+    for (let box = el.parentElement; box && box !== document.body; box = box.parentElement) {
+      const text = (box.innerText || '').toLowerCase();
+      if (text.length > 1200) return false;
+      if (own && about(text)) return !box.querySelector('input[type=radio], [role=radio]');
+      if (!own && small.test(text)) {
+        if (costs.test(text)) return false;
+        own = true;
+      }
+    }
+    return false;
+  };
+  const proceed = [...document.querySelectorAll('button, [role=button]')].filter((el) => {
+    const r = el.getBoundingClientRect();
+    if (!(r.width > 0 && r.height > 0)) return false;
+    if (el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+    if (el.checkVisibility
+        && !el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) return false;
+    const text = (el.innerText || '').trim().toLowerCase();
+    if (!words.includes(text)) return false;
+    return !deny.some((p) => text.includes(p)) && inChoice(el);
+  });
+  if (proceed.length !== 1) return 'not-found';
+  const el = proceed[0];
+  el.scrollIntoView({block: 'center', behavior: 'instant'});
+  const r = el.getBoundingClientRect();
+  if (!el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2))) {
+    return 'not-found';
+  }
+  el.click();
+  return JSON.stringify({clicked: 'continue'});
 })()
 """
 
