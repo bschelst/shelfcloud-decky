@@ -18,7 +18,7 @@ everything is matched case-insensitively.
 import os
 import re
 import struct
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set, Tuple
 
 # Every shortcut this plugin creates runs the launcher with this flag.
 _GAME_ID = re.compile(rb"--game-id\s+(\d+)")
@@ -33,6 +33,11 @@ _APPID = re.compile(rb"\x02appid\x00(....)", re.IGNORECASE | re.DOTALL)
 _OPTIONS = re.compile(rb"\x01LaunchOptions\x00([^\x00]*)\x00", re.IGNORECASE)
 _NAME = re.compile(rb"\x01AppName\x00([^\x00]*)\x00", re.IGNORECASE)
 _EXE = re.compile(rb"\x01Exe\x00([^\x00]*)\x00", re.IGNORECASE)
+
+# The Shelfcloud desktop app puts this in the options of every tile it makes.
+_APP_MARK = "--via app"
+_FLATPAK_ID = re.compile(r"\brun\s+([A-Za-z0-9._-]+)\s+launch\b")
+_FLATPAK_ROOTS = ("~/.local/share/flatpak/app", "/var/lib/flatpak/app")
 
 # Entries are keyed by their index: 0x00 "0" 0x00, 0x00 "1" 0x00, and so on
 _ENTRY = re.compile(rb"\x00(\d+)\x00")
@@ -112,6 +117,46 @@ def shelfcloud_shortcuts(steam_root: Optional[str] = None) -> List[Dict]:
         except OSError:
             continue
     return found
+
+
+def _app_installed(tile: Dict) -> bool:
+    """Can the desktop app behind this tile still start?"""
+    exe = str(tile.get("exe", "")).strip('"')
+    if os.path.basename(exe) != "flatpak":
+        return os.path.isfile(exe)
+    found = _FLATPAK_ID.search(str(tile.get("options", "")))
+    # "current" is a link to the installed version, without it nothing runs
+    return bool(found) and any(
+        os.path.isdir(os.path.join(os.path.expanduser(root), found.group(1), "current"))
+        for root in _FLATPAK_ROOTS)
+
+
+def belongs_to_app(tile: Dict) -> bool:
+    """A tile of the Shelfcloud desktop app, that is not ours to touch.
+
+    Only as long as that app is installed. After that its tiles are dead, and
+    taking them over keeps the playtime.
+    """
+    return _APP_MARK in str(tile.get("options", "")) and _app_installed(tile)
+
+
+def app_routes(tracked_ids: Set[int], steam_root: Optional[str] = None) -> Set[Tuple[int, str]]:
+    """(game id, service) of what the desktop app has in Steam already.
+
+    Only for the account in use, that is the file written last. An other account
+    its tiles are no reason to skip a game here. A tile we track is ours, also
+    when Steam still has the old options of the app on it.
+    """
+    try:
+        newest = max(shortcuts_files(steam_root), key=os.path.getmtime, default=None)
+        if newest is None:
+            return set()
+        with open(newest, "rb") as handle:
+            tiles = parse(handle.read())
+    except OSError:
+        return set()
+    return {(t["game_id"], t["provider"]) for t in tiles
+            if t["app_id"] not in tracked_ids and belongs_to_app(t)}
 
 
 def duplicates(shortcuts: List[Dict]) -> Dict[int, List[int]]:

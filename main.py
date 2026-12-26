@@ -691,6 +691,8 @@ class Plugin:
 
         recovered: Dict = {}
         for entry in found:
+            if shortcuts.belongs_to_app(entry):
+                continue
             provider = entry.get("provider") or ""
             # Keyed the same way a live sync keys it, so a recovered tile is
             # matched, not recreated beside itself. A tile from a build that wrote
@@ -1416,6 +1418,7 @@ class Plugin:
             decky.logger.info("Skipped %d entries that were not usable", skipped)
 
         await self._forget_vanished_tiles()
+        desired = await self._without_app_games(desired)
 
         # Once per session, off the event loop. Cheap when there is nothing to do
         # (a listdir per Steam user), and it only has work on a device that ran an
@@ -1448,6 +1451,34 @@ class Plugin:
             "tracked": self._synced,
             "version": version,
         }
+
+    def _tracked_ids(self) -> set:
+        return {entry.get("app_id") for entry in self._synced.values()
+                if isinstance(entry, dict)}
+
+    async def _without_app_games(self, desired: List[Dict]) -> List[Dict]:
+        """Leave out the games the desktop app has a tile for already.
+
+        That tile stays with the app, so one of ours beside it would be a double.
+        A game we track ourselves always stays in, or sync would remove its tile.
+        """
+        routes = await asyncio.to_thread(shortcuts.app_routes, self._tracked_ids())
+        if not routes:
+            return desired
+
+        def wanted(game: Dict) -> bool:
+            game_id, provider = game["game_id"], game["provider"]
+            if (_tracking_key(game_id, provider) in self._synced
+                    or str(game_id) in self._synced):
+                return True
+            # a tile without a service counts for every service of that game
+            return not routes & {(game_id, provider), (game_id, "")}
+
+        kept = [game for game in desired if wanted(game)]
+        if len(kept) != len(desired):
+            decky.logger.info("%d game(s) left to the desktop app, it has a tile "
+                              "for them", len(desired) - len(kept))
+        return kept
 
     def _prune_stale_layouts(self) -> int:
         """Remove layout directories left behind by an older naming rule.
@@ -1726,7 +1757,12 @@ class Plugin:
         # sync with their playtime and layout. Twins are two tiles for the same
         # game on the SAME service, and those are what this is for.
         by_route: Dict[str, Dict[str, Any]] = {}
+        ours = self._tracked_ids()
         for entry in found:
+            # A tile of the desktop app is not a stray and not a twin. Unless we
+            # track it, then it was taken over before and it is ours.
+            if entry["app_id"] not in ours and shortcuts.belongs_to_app(entry):
+                continue
             provider = entry.get("provider") or ""
             key = _tracking_key(entry["game_id"], provider) if provider \
                 else str(entry["game_id"])
