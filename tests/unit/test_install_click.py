@@ -68,9 +68,14 @@ def test_play_never_buys_storage(label):
     assert any(p in label.lower() for p in launcher.DENY_PHRASES)
 
 
+STEAM_WATCHED = []
+
+
 def run(monkeypatch, provider, answer, address=URL):
     """try_autoplay with a page that `answer(kind, looks)` speaks for."""
     clock, clicks, looks = [0.0], [], [0]
+    steam = STEAM_WATCHED
+    steam.clear()
 
     def evaluate(_ws, script, **_options):
         if script == "location.href":
@@ -98,6 +103,7 @@ def run(monkeypatch, provider, answer, address=URL):
     monkeypatch.setattr(launcher.cdp, "dispatch_click",
                         lambda *a: clicks.append(looks[0]))
     monkeypatch.setattr(launcher, "_click_fullscreen_if_needed", lambda *a: None)
+    monkeypatch.setattr(launcher, "_press_install_in_steam", steam.append)
     monkeypatch.setattr(launcher.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(launcher.time, "sleep",
                         lambda s: clock.__setitem__(0, clock[0] + s))
@@ -128,6 +134,18 @@ def test_nothing_is_pressed_on_an_other_site(monkeypatch, address):
 ])
 def test_the_same_site(address, marker, same):
     assert launcher.is_same_site(address, marker) is same
+
+
+@pytest.mark.parametrize("answer,watched", [
+    (lambda kind, looks, _: kind == "install" or (kind == "streaming" and looks > 9), True),
+    (lambda kind, looks, _: kind == "install" or (kind == "play" and looks > 9), True),
+    (lambda kind, *_: kind == "install", True),
+    (lambda kind, *_: kind == "streaming", False),
+    (lambda kind, *_: kind == "play", False),
+])
+def test_the_window_of_steam_only_after_our_own_install(monkeypatch, answer, watched):
+    run(monkeypatch, "geforce_now", answer)
+    assert STEAM_WATCHED == (["play.geforcenow.com"] if watched else [])
 
 
 def test_install_is_never_pressed_twice(monkeypatch):

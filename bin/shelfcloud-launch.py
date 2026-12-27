@@ -35,6 +35,7 @@ import browsers  # noqa: E402
 import display  # noqa: E402
 import weburl  # noqa: E402
 import cdp  # noqa: E402
+import steam_window  # noqa: E402
 from autoplay import (  # noqa: E402
     CLICK_INSTALL_JS, CLICK_PLAY_JS, CLICK_STORAGE_JS, INSTALL_WORDS, PLAY_WORDS,
     STORAGE_WORDS, DENY_WORDS, DENY_PHRASES,
@@ -618,6 +619,19 @@ def is_same_site(address, marker: str) -> bool:
     return host == site or host.endswith("." + site)
 
 
+def _press_install_in_steam(marker: str) -> None:
+    """After our own Install the window of Steam comes, in the stream. On its own
+    thread, it can take minutes and a closed browser must not wait for it."""
+    def find_page():
+        target = cdp.wait_for_page(CDP_PORT, marker, timeout=2)
+        return target.get("webSocketDebuggerUrl") if target else None
+
+    threading.Thread(
+        target=_safely,
+        args=(steam_window.watch, find_page, lambda at: is_same_site(at, marker), log),
+        name="steam-window", daemon=True).start()
+
+
 def try_autoplay(url: str, provider: str = "") -> None:
     """Press Play once the game page is up. Best effort — never fatal.
 
@@ -668,6 +682,8 @@ def try_autoplay(url: str, provider: str = "") -> None:
 
             if cdp.evaluate(ws_url, IS_STREAMING_JS):
                 log("already streaming")
+                if installed:
+                    _press_install_in_steam(marker)
                 return
 
             # Stop early when the profile is not signed in: clicking has nothing
@@ -683,6 +699,8 @@ def try_autoplay(url: str, provider: str = "") -> None:
                 cdp.dispatch_click(ws_url, hit["x"], hit["y"])
                 log(f"clicked:{hit['clicked']}")
                 _click_fullscreen_if_needed(ws_url)
+                if installed:
+                    _press_install_in_steam(marker)
                 return
 
             # No Play. One time Install, and then keep looking: Play can come
@@ -711,7 +729,8 @@ def try_autoplay(url: str, provider: str = "") -> None:
         time.sleep(1.5)
 
     if installed:
-        log(f"pressed Install on {profile['label']}, the rest is up to its page")
+        log(f"pressed Install on {profile['label']}, now waiting for the stream")
+        _press_install_in_steam(marker)
         return
 
     # We never accept a consent dialog for the user. A fresh profile shows a
