@@ -74,6 +74,12 @@ From here on, newly selected games sync automatically in the background.
 
 ## &#9881;&#65039; How it Works
 
+<p align="center">
+  <img src="assets/panel.webp" alt="The Shelfcloud panel with 471 games and 772 tiles, and buttons to select games, add all games and sync" width="300" />
+  <br>
+  <sub>The panel in the Quick Access menu.</sub>
+</p>
+
 Shelfcloud is a **sync agent**, not a game browser. The workflow is split:
 
 | Layer | Responsibility |
