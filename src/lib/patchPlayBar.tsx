@@ -23,9 +23,9 @@ import {
   type ReactElement, type ReactNode,
 } from "react";
 
-import { playOptionsNow, providerNow } from "./badgeData";
+import { ownOptionsNow, playOptionsNow } from "./badgeData";
 import type { CloudOption } from "./cloudOptions";
-import { cloudMenuItems, currentMenuItem } from "./playOptionsUi";
+import { cloudMenuItems, currentMenuItems } from "./playOptionsUi";
 import {
   ARROW_ICON, fallbackArrowStyle, PLAY_SQUARED, shouldLookAgain, steamDrawsArrow,
 } from "./steamArrow";
@@ -63,11 +63,12 @@ function getStreamingClasses(): StreamingClasses | null {
   return streamingClasses;
 }
 
-/** The menu: on a tile the service it is on first (with a check), then the others. */
-function openMenu(target: EventTarget, current: CloudOption | null, options: CloudOption[]): void {
+/** The menu: on a tile the service it is on first (with a check on what opens),
+ *  then the others. */
+function openMenu(target: EventTarget, current: CloudOption[], options: CloudOption[]): void {
   showContextMenu(
     <Menu label="Play from">
-      {current ? currentMenuItem(current) : null}
+      {currentMenuItems(current)}
       {cloudMenuItems(options)}
     </Menu>,
     target,
@@ -79,7 +80,7 @@ function openMenu(target: EventTarget, current: CloudOption | null, options: Clo
  *  draws. Without them our own look, copied from the Play button. */
 function PlayFromArrow(
   { classes, current, options }:
-  { classes: StreamingClasses | null; current: CloudOption | null; options: CloudOption[] },
+  { classes: StreamingClasses | null; current: CloudOption[]; options: CloudOption[] },
 ): ReactElement {
   const [focused, setFocused] = useState(false);
   return (
@@ -119,7 +120,8 @@ function withButton(self: any, rendered: ReactNode): ReactNode {
     const appid = self?.props?.overview?.appid;
     if (typeof appid !== "number") return rendered;
     const options = playOptionsNow(appid);
-    if (!options.length) return rendered;
+    const current = ownOptionsNow(appid);
+    if (!options.length && current.length < 2) return rendered;
     // Steam draws its own arrow here, patchPlayMenu puts our lines in its menu.
     // Checked on the render itself: bShowStreamingSelector stays true with the
     // streaming PC off, and then there was no arrow at all.
@@ -132,8 +134,6 @@ function withButton(self: any, rendered: ReactNode): ReactNode {
     const kids = Children.toArray(props.children);
     if (!kids.length) return rendered;
 
-    const provider = providerNow(appid);
-    const current = provider ? { appId: String(appid), provider } : null;
     return cloneElement(
       rendered,
       // the class Steam puts on the row when it has its own arrow: squares the

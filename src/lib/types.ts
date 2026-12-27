@@ -177,6 +177,25 @@ export function providerLabel(provider: string): string {
   return PROVIDER_LABELS[provider] ?? provider;
 }
 
+// The shops a version can come from, same names as the app has.
+const STORE_LABELS: Record<string, string> = {
+  steam: "Steam",
+  xbox: "Xbox Store",
+  epic: "Epic Games",
+  uplay: "Ubisoft",
+  battlenet: "Battle.net",
+  origin: "EA",
+  gog: "GOG",
+  rockstar: "Rockstar",
+  wargaming: "Wargaming",
+  gaijin: "Gaijin",
+  default: "Other version",
+};
+
+export function storeLabel(store: string): string {
+  return STORE_LABELS[store] ?? store.charAt(0).toUpperCase() + store.slice(1);
+}
+
 // Launch command for a Steam tile that opens the Shelfcloud website.
 export interface WebsiteLaunch {
   exe: string;

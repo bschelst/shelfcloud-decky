@@ -125,7 +125,13 @@ export const trackedProviders = guarded<[], {
   steam_ids?: Record<string, string>;
   // app id -> catalog game id, the same on every service the game is on.
   game_ids?: Record<string, string>;
+  // app id -> stores to choose from, the one that opens now first. absent for one version.
+  stores?: Record<string, string[]>;
 }>("tracked_providers");
+
+// Play a tile from an other store from now on, for a game that is on one service twice.
+export const chooseStore =
+  guarded<[app_id: number, store: string], { ok: boolean; error?: string }>("choose_store");
 
 // Every Shelfcloud tile Steam really has, read from shortcuts.vdf. the plugin's own
 // record can drift, so a shortcut made but never written down would get a second tile.

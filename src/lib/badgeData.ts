@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 import { clearPlayerCache, currentPlayers, getStatus, trackedProviders } from "./api";
 import { askUntilAnswered } from "./askUntilAnswered";
 import { cachedPlayers, clearPlayers, rememberPlayers } from "./playersStore";
-import { cloudOptionsFor, otherServicesFor, type CloudOption } from "./cloudOptions";
+import { cloudOptionsFor, otherServicesFor, withStores, type CloudOption } from "./cloudOptions";
 
 /** Waits before asking the player count again, while the page stays open. */
 const PLAYERS_RETRY_WAITS = [3_000, 10_000, 30_000] as const;
@@ -36,11 +36,14 @@ let steamIds = emptyCache<Record<string, string>>({});
 /** app id -> catalog game id, the same for one game on every service. */
 let gameIds = emptyCache<Record<string, string>>({});
 
+/** app id -> the stores to choose from, for a game that is on a service twice. */
+let stores = emptyCache<Record<string, string[]>>({});
+
 type TrackedAnswer = Awaited<ReturnType<typeof trackedProviders>>;
 let trackedInFlight: Promise<TrackedAnswer> | null = null;
 
-/** One tracked_providers call shared by the three maps that come out of it.
- *  They refresh together, and three identical RPCs for one answer is silly. */
+/** One tracked_providers call shared by the maps that come out of it.
+ *  They refresh together, and four identical RPCs for one answer is silly. */
 function trackedOnce(): Promise<TrackedAnswer> {
   if (!trackedInFlight) {
     trackedInFlight = trackedProviders().finally(() => { trackedInFlight = null; });
@@ -80,6 +83,7 @@ export function invalidateBadgeData(): void {
   providers = emptyCache(providers.value);
   steamIds = emptyCache(steamIds.value);
   gameIds = emptyCache(gameIds.value);
+  stores = emptyCache(stores.value);
   badge = emptyCache(badge.value);
 }
 
@@ -129,8 +133,17 @@ export function providerNow(appId: string | number): string | undefined {
 export function playOptionsNow(appId: string | number): CloudOption[] {
   if (!badge.value.playMenu) return [];
   const key = String(appId);
-  if (providers.value[key]) return otherServicesFor(key, gameIds.value, providers.value);
-  return cloudOptionsFor(key, steamIds.value, providers.value);
+  const options = providers.value[key]
+    ? otherServicesFor(key, gameIds.value, providers.value)
+    : cloudOptionsFor(key, steamIds.value, providers.value);
+  return withStores(options, stores.value);
+}
+
+/** The tile it self, one line per version. Empty when it is not one of ours. */
+export function ownOptionsNow(appId: string | number): CloudOption[] {
+  const provider = providerNow(appId);
+  if (!badge.value.playMenu || !provider) return [];
+  return withStores([{ appId: String(appId), provider }], stores.value);
 }
 
 /** Fetch both answers if they are stale, for a caller that cannot await. */
@@ -146,6 +159,10 @@ export function refreshBadgeData(): void {
   void read(gameIds, async () => {
     const result = await trackedOnce();
     return result?.ok && result.game_ids ? result.game_ids : {};
+  });
+  void read(stores, async () => {
+    const result = await trackedOnce();
+    return result?.ok && result.stores ? result.stores : {};
   });
   void read(badge, fetchBadgeSettings);
 }

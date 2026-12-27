@@ -14,7 +14,7 @@
 import { beforePatch, findModuleChild, MenuSeparator, type Patch } from "@decky/ui";
 import { Children, cloneElement, isValidElement, type ReactElement, type ReactNode } from "react";
 
-import { playOptionsNow, refreshBadgeData } from "./badgeData";
+import { ownOptionsNow, playOptionsNow, refreshBadgeData } from "./badgeData";
 import { cloudMenuItems } from "./playOptionsUi";
 
 /* Steam's menu element and manager are untyped and not ours. */
@@ -39,15 +39,17 @@ function PlayFromMenu({ inner }: { inner: ReactElement<StreamingMenuProps> }): R
   const render = inner.type as (props: StreamingMenuProps) => ReactElement | null;
   const menu = render(inner.props);
   // tile-aware: on a cloud tile its other services, on a Steam game the
-  // services that have it
-  const options = playOptionsNow(inner.props.overview.appid);
+  // services that have it. its own versions as well, when there is a choice
+  const own = ownOptionsNow(inner.props.overview.appid);
+  const options = [
+    ...(own.length > 1 ? own : []), ...playOptionsNow(inner.props.overview.appid)];
   if (!options.length || !isValidElement(menu)) return menu;
 
-  const own = (menu.props as { children?: ReactNode }).children;
+  const steams = (menu.props as { children?: ReactNode }).children;
   return cloneElement(
     menu,
     undefined,
-    ...Children.toArray(own),
+    ...Children.toArray(steams),
     <MenuSeparator key="shelfcloud-separator" />,
     ...cloudMenuItems(options),
   );

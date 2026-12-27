@@ -83,7 +83,8 @@ def test_an_empty_library_answers_empty_rather_than_failing():
     out = asyncio.run(_plugin({}).tracked_providers())
     # steam_ids rides along so the badge can look up player counts; a cloud
     # tile is a non-Steam shortcut.
-    assert out == {"ok": True, "providers": {}, "steam_ids": {}, "game_ids": {}}
+    assert out == {"ok": True, "providers": {}, "steam_ids": {}, "game_ids": {},
+                   "stores": {}}
 
 
 def test_game_ids_link_the_tiles_of_one_game_across_services():

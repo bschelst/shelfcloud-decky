@@ -9,6 +9,24 @@ export interface CloudOption {
   appId: string;
   /** Which service the tile is for, a provider key. */
   provider: string;
+  /** Which version, like steam or xbox. Only there when the service has more. */
+  store?: string;
+  /** This version is not the one the tile opens now, so it has to be picked first. */
+  pick?: boolean;
+}
+
+/** One line per version for a tile that has more of them. The backend has the one
+ *  that opens now in front, the menu is sorted so it does not jump after a pick. */
+export function withStores(
+  options: readonly CloudOption[],
+  stores: Readonly<Record<string, readonly string[]>>,
+): CloudOption[] {
+  return options.flatMap((option) => {
+    const list = stores[option.appId];
+    if (!Array.isArray(list) || list.length < 2) return [option];
+    return [...list].sort((a, b) => a.localeCompare(b))
+      .map((store) => ({ ...option, store, pick: store !== list[0] }));
+  });
 }
 
 /** Steam app ids are plain positive integers. Anything else is not one. */

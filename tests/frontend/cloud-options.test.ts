@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { cloudOptionsFor, otherServicesFor } from "../../src/lib/cloudOptions";
+import { cloudOptionsFor, otherServicesFor, withStores } from "../../src/lib/cloudOptions";
+import { storeLabel } from "../../src/lib/types";
 
 // tile app id -> Steam app id, and tile app id -> provider, as the backend gives them
 const steamIds = { "3159715564": "502500", "3000000001": "502500", "3000000002": "620" };
@@ -80,5 +81,33 @@ describe("otherServicesFor", () => {
 
   it("accepts the numeric app id Steam's overview carries", () => {
     expect(otherServicesFor(4053800932, gameIds, prov)).toHaveLength(2);
+  });
+});
+
+describe("withStores", () => {
+  const boosteroid = { appId: "7", provider: "boosteroid" };
+
+  it("gives a line per version, and only the one that opens needs no pick", () => {
+    expect(withStores([boosteroid], { "7": ["xbox", "steam"] })).toEqual([
+      { ...boosteroid, store: "steam", pick: true },
+      { ...boosteroid, store: "xbox", pick: false },
+    ]);
+  });
+
+  it("keeps the order after a pick", () => {
+    const names = (list: string[]) => withStores([boosteroid], { "7": list }).map((o) => o.store);
+    expect(names(["steam", "xbox"])).toEqual(names(["xbox", "steam"]));
+  });
+
+  it("leaves a tile with one version alone", () => {
+    const none: Record<string, string[]>[] = [{}, { "7": [] }, { "7": ["steam"] }, { "8": ["steam", "xbox"] }];
+    for (const stores of none) {
+      expect(withStores([boosteroid], stores)).toEqual([boosteroid]);
+    }
+  });
+
+  it("names every store", () => {
+    expect(["steam", "xbox", "default", "fanatical"].map(storeLabel))
+      .toEqual(["Steam", "Xbox Store", "Other version", "Fanatical"]);
   });
 });

@@ -389,6 +389,31 @@ def _state_file() -> str:
 DISPLAY_CACHE_SECONDS = 15.0
 
 
+def _copies_of(routes: List[Dict], provider: str) -> List[Dict[str, str]]:
+    """The versions of a game on one service, the one that opens now first.
+
+    Empty when there is nothing to choose. GeForce NOW has one address for all its
+    stores and asks it self, so a version only counts with an address of its own.
+    """
+    found: Dict[str, str] = {}
+    for route in routes:
+        store = route.get("storefront") or "default"
+        if route["provider"] == provider and isinstance(store, str) \
+                and _PLAIN_KEY.match(store):
+            found.setdefault(route["launch_url"], store)
+    copies = [{"store": store, "url": url} for url, store in found.items()]
+    return copies if len(copies) > 1 else []
+
+
+def _stores_in(entry: Dict) -> List[str]:
+    """The stores in a tracking record, which is a file and can hold anything."""
+    copies = entry.get("copies")
+    if not isinstance(copies, list):
+        return []
+    return [c["store"] for c in copies
+            if isinstance(c, dict) and isinstance(c.get("store"), str)]
+
+
 def _tracking_key(game_id: int, provider: str) -> str:
     """How a tile is identified in synced.json.
 
@@ -502,6 +527,10 @@ def clean_shelf(entry: Any) -> Optional[Dict[str, Any]]:
 
 
 class Plugin:
+    # tile key -> its store versions, from the last library read. A new tile gets
+    # them from here, it is recorded after that read.
+    _copies: Dict[str, List[Dict[str, str]]] = {}
+
     def __init__(self):
         self._settings: Dict[str, Any] = {}
         # game_id -> {"app_id": int, "name": str, "launch": str}. Without it a
@@ -1127,8 +1156,50 @@ class Plugin:
                 # frontend's map was always empty and the player badge had nothing
                 # to ask Steam about -- the feature was inert.
                 "steam_app_id": str(game.get("steam_app_id") or ""),
+                "copies": _copies_of(providers, key),
             })
         return entries
+
+    async def _keep_copies(self, desired: List[Dict]) -> None:
+        """Take the store versions out of the tiles and keep them with our record.
+
+        The menu beside Play has to draw at once, so it can not ask the gateway.
+        """
+        self._copies = {entry["key"]: entry.pop("copies", []) for entry in desired}
+        changed = False
+        for key, copies in self._copies.items():
+            entry = self._synced.get(key)
+            if isinstance(entry, dict) and (entry.get("copies") or []) != copies:
+                self._synced[key] = {**entry, "copies": copies}
+                changed = True
+        if changed:
+            await self._save_state()
+
+    async def choose_store(self, app_id: Any, store: Any) -> Dict[str, Any]:
+        """Play this tile from an other store from now on, like the Steam version
+        and not the one of Xbox. The gateway keeps it, and the launcher asks there."""
+        tile = as_id(app_id)
+        key, entry = next(((k, e) for k, e in self._synced.items()
+                           if tile is not None and isinstance(e, dict)
+                           and e.get("app_id") == tile), ("", {}))
+        game_id = as_id(key.split(":", 1)[0])
+        if game_id is None or not isinstance(store, str) or store not in _stores_in(entry):
+            return {"ok": False, "error": "that version is not there anymore"}
+        try:
+            await asyncio.to_thread(
+                self._request, "/api/me/library/route", "POST",
+                {"game_id": game_id, "provider": entry.get("provider"), "storefront": store})
+        except Exception as exc:
+            decky.logger.warning("could not choose the %s version of game %s: %s",
+                                 store, game_id, exc)
+            return {"ok": False, "error": "could not save the choice"}
+        copies = sorted((c for c in entry["copies"] if isinstance(c, dict)),
+                        key=lambda c: c.get("store") != store)
+        # the address for when the gateway is away has to be the same version
+        self._synced[key] = {**entry, "copies": copies,
+                             "url": copies[0].get("url") or entry.get("url", "")}
+        await self._save_state()
+        return {"ok": True}
 
     async def get_website_launch(self) -> Dict[str, Any]:
         """Launch command for a Steam tile that opens the Shelfcloud website.
@@ -1418,6 +1489,7 @@ class Plugin:
             decky.logger.info("Skipped %d entries that were not usable", skipped)
 
         await self._forget_vanished_tiles()
+        await self._keep_copies(desired)
         desired = await self._without_app_games(desired)
 
         # Once per session, off the event loop. Cheap when there is nothing to do
@@ -1720,6 +1792,7 @@ class Plugin:
             # a caller omits it, same reason as `url`.
             "steam_app_id": (str(steam_app_id) if steam_app_id
                              else previous.get("steam_app_id", "")),
+            "copies": self._copies.get(key, previous.get("copies") or []),
         }
         await self._save_state()
         return {"ok": True}
@@ -2416,6 +2489,8 @@ class Plugin:
         out: Dict[str, str] = {}
         steam_ids: Dict[str, str] = {}
         game_ids: Dict[str, str] = {}
+        # app id -> the stores to choose from, only when there is more than one
+        stores: Dict[str, List[str]] = {}
         for key, entry in self._synced.items():
             if not isinstance(entry, dict):
                 continue
@@ -2433,7 +2508,11 @@ class Plugin:
                 steam = entry.get("steam_app_id")
                 if steam:
                     steam_ids[str(app_id)] = str(steam)
-        return {"ok": True, "providers": out, "steam_ids": steam_ids, "game_ids": game_ids}
+                choice = _stores_in(entry)
+                if len(choice) > 1:
+                    stores[str(app_id)] = choice
+        return {"ok": True, "providers": out, "steam_ids": steam_ids,
+                "game_ids": game_ids, "stores": stores}
 
     async def sync_finished(self, added: int, removed: int, updated: int) -> Dict:
         self._last_sync = asyncio.get_event_loop().time()

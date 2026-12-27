@@ -174,7 +174,7 @@ More providers may be added over time. Shelfcloud does not buy subscriptions or 
 - **&#128274; Pairing code sign-in** — a code is shown on the panel before Steam's browser opens, so you can finish sign-in even after the panel closes
 - **&#127991; Service badge** — a cloud tile's game page and its card in the library show which service streams it; the corner is yours to pick, or switch it off
 - **&#128101; Players online** — optional badge with how many people play the game on Steam right now, also for cloud tiles where Steam can't show it itself
-- **&#9654;&#65039; Play it on another service** — on a game page you get your other cloud services that have the game. On a Steam game they are in the dropdown next to Play. On a cloud tile, or when Steam shows no dropdown, a small Shelfcloud button next to Play opens them — so Fortnite on GeForce NOW offers Fortnite on Boosteroid too. Can be switched off in Settings
+- **&#9654;&#65039; Play it on another service** — on a game page you get your other cloud services that have the game. On a Steam game they are in the dropdown next to Play. On a cloud tile, or when Steam shows no dropdown, a small Shelfcloud button next to Play opens them — so Fortnite on GeForce NOW offers Fortnite on Boosteroid too. When a service has a game from more than one store, like the Steam and the Xbox version on Boosteroid, you choose the version there as well. Can be switched off in Settings
 
 <p align="center">
   <img src="assets/play-menu.png" alt="The Play dropdown on a Steam game, with GeForce NOW (Shelfcloud) listed under This Steam Deck and the streaming PC" width="720" />
