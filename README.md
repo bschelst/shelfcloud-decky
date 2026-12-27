@@ -64,6 +64,12 @@ Shelfcloud is still in beta and not yet on the official Decky store. You can ins
 
 From here on, newly selected games sync automatically in the background.
 
+<p align="center">
+  <img src="assets/website.webp" alt="The Shelfcloud website with a search for dead, and an Add button on every game" width="720" />
+  <br>
+  <sub>Picking games on the website. Every card says which services have the game.</sub>
+</p>
+
 <br>
 
 ## &#9881;&#65039; How it Works
@@ -85,6 +91,20 @@ A **shelf** is a named collection of games you curate on the Shelfcloud website.
 This is useful when you have multiple devices — say, a Steam Deck for portable play and a Steam Machine in the living room. The Deck might get a shelf with games that work well on a small screen and controller, while the living room machine gets a shelf tuned for big screen and higher bandwidth. Games you add to the shared library appear on every device; games on a shelf appear only on devices pointed at that shelf.
 
 You manage shelves on the website and pick which shelf a device uses from **Settings** in the Decky panel. The plugin identifies itself by device name so you can tell your devices apart.
+
+<p align="center">
+  <img src="assets/shelves.webp" alt="The shelves Living room and Handheld on the website, with the signed in devices below them" width="640" />
+  <br>
+  <sub>Two shelves, and the devices that use them.</sub>
+</p>
+
+### In Steam
+
+Every service gets its own collection, so your cloud games stay together.
+
+<p align="center">
+  <img src="assets/collections.webp" alt="The collections in Steam, one for every service, with Shelfcloud in the name" width="720" />
+</p>
 
 ### Browser Setup
 
