@@ -17,6 +17,12 @@ updates:
         update-types: ["version-update:semver-major"]
       - dependency-name: "eslint"
         update-types: ["version-update:semver-major"]
+      # rollup 5 wants node 22 and the release still builds on 20. @decky/rollup
+      # is on rollup 4 also, and with @decky/ui 5 comes out the same plugin
+      - dependency-name: "rollup"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@decky/ui"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
