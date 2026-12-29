@@ -35,6 +35,7 @@ import browsers  # noqa: E402
 import display  # noqa: E402
 import weburl  # noqa: E402
 import cdp  # noqa: E402
+import rig_ready  # noqa: E402
 import steam_window  # noqa: E402
 from autoplay import (  # noqa: E402
     CLICK_INSTALL_JS, CLICK_PLAY_JS, CLICK_STORAGE_JS, INSTALL_WORDS, PLAY_WORDS,
@@ -619,17 +620,28 @@ def is_same_site(address, marker: str) -> bool:
     return host == site or host.endswith("." + site)
 
 
-def _press_install_in_steam(marker: str) -> None:
-    """After our own Install the window of Steam comes, in the stream. On its own
-    thread, it can take minutes and a closed browser must not wait for it."""
+def _watch_page(watch, marker: str, name: str) -> None:
+    """Look at the page of the game on its own thread, it can take minutes and a
+    closed browser must not wait for it."""
     def find_page():
         target = cdp.wait_for_page(CDP_PORT, marker, timeout=2)
         return target.get("webSocketDebuggerUrl") if target else None
 
     threading.Thread(
         target=_safely,
-        args=(steam_window.watch, find_page, lambda at: is_same_site(at, marker), log),
-        name="steam-window", daemon=True).start()
+        args=(watch, find_page, lambda at: is_same_site(at, marker), log),
+        name=name, daemon=True).start()
+
+
+def _press_install_in_steam(marker: str) -> None:
+    """After our own Install the window of Steam comes, in the stream."""
+    _watch_page(steam_window.watch, marker, "steam-window")
+
+
+def press_when_ready(url: str, provider: str = "") -> None:
+    """GeForce NOW asks for one more press when the queue is over."""
+    if provider == "geforce_now":
+        _watch_page(rig_ready.watch, urllib.parse.urlsplit(url).netloc, "rig-ready")
 
 
 def try_autoplay(url: str, provider: str = "") -> None:
@@ -979,6 +991,7 @@ def main() -> int:
 
     if autoplay:
         try:
+            press_when_ready(url, provider)
             try_autoplay(url, provider)
         except Exception as exc:  # never let automation break the launch
             log(f"autoplay failed, continuing: {exc}")
