@@ -52,6 +52,7 @@ import { startFocusBadge, stopFocusBadge } from "./lib/focusBadge";
 import { patchLibraryApp } from "./lib/patchLibraryApp";
 import { startPlayBar, stopPlayBar } from "./lib/patchPlayBar";
 import { patchPlayMenu } from "./lib/patchPlayMenu";
+import { startAppBridge, stopAppBridge } from "./lib/appBridge";
 import type { DesiredGame, InstallState, LibraryResponse, Status, SyncResult } from "./lib/types";
 
 const SYNC_EVENT = "shelfcloud/library";
@@ -195,7 +196,7 @@ async function runSync(
     return { ...(await running), owned: false };
   }
 
-  const started = performSync(onProgress);
+  const started = afterOneTile().then(() => performSync(onProgress));
   syncInFlight = started;
   try {
     return { ...(await started), owned: true };
@@ -223,7 +224,7 @@ function isUsableGame(game: unknown): game is DesiredGame {
  *  need not be sent again: 1.6 MB on a large account, sent every sync just to say nothing changed. */
 let lastLibrary: { version: string; body: LibraryResponse } | null = null;
 
-async function performSync(onProgress?: (message: string) => void): Promise<SyncOutcome> {
+async function readLibrary(): Promise<LibraryResponse> {
   let library = await getDesiredLibrary(lastLibrary?.version);
   if (library.ok && library.unchanged) {
     if (lastLibrary) {
@@ -240,6 +241,59 @@ async function performSync(onProgress?: (message: string) => void): Promise<Sync
   if (library.version && Array.isArray(library.desired)) {
     lastLibrary = { version: library.version, body: library };
   }
+  return library;
+}
+
+/** The one tile that is being made for the app, if any. It never throws. */
+let oneTile: Promise<unknown> | null = null;
+
+/** A sync and that one tile at the same time could both make it. */
+async function afterOneTile(): Promise<void> {
+  while (oneTile) await oneTile;
+}
+
+/** So long the app wants to wait for a sync that runs, a big one takes minutes. */
+const WAIT_FOR_SYNC_MS = 20 * 1000;
+
+/** A new one can have begun while we waited for the last. */
+const isSyncing = (): boolean => syncInFlight !== null;
+
+async function makeOneTile(gameId: number, provider: string): Promise<string | null> {
+  const library = await readLibrary();
+  const game = (library.desired ?? []).filter(isUsableGame)
+    .find((g) => g.game_id === gameId && g.provider === provider);
+  if (!game) return "not in the library of this device";
+  const result = await syncLibrary([game], library.tracked ?? {}, {
+    record: recordShortcut,
+    forget: forgetShortcut,
+    only: true,
+  });
+  invalidateBadgeData();
+  return result.failed ? "the tile could not be made" : null;
+}
+
+/** For the desktop app: only this tile and now, see appBridge. */
+async function addOneTile(gameId: number, provider: string): Promise<string | null> {
+  await afterOneTile();
+  if (syncInFlight) {
+    const done = await Promise.race([
+      syncInFlight.then(() => true, () => true),
+      new Promise<boolean>((resolve) => { setTimeout(() => resolve(false), WAIT_FOR_SYNC_MS); }),
+    ]);
+    if (!done || isSyncing()) return "a sync is running";
+  }
+  const making = makeOneTile(gameId, provider);
+  const settled = making.catch(() => null);
+  oneTile = settled;
+  try {
+    return await making;
+  } finally {
+    if (oneTile === settled) oneTile = null;
+  }
+}
+
+async function performSync(onProgress?: (message: string) => void): Promise<SyncOutcome> {
+  const library = await readLibrary();
 
   // never hand SteamClient something malformed, whatever the gateway said.
   const all = Array.isArray(library.desired) ? library.desired : [];
@@ -994,6 +1048,8 @@ export default definePlugin(() => {
   const playMenuPatch = patchPlayMenu();
   // and our own "Play on" button next to Play, where Steam has no dropdown
   startPlayBar();
+  // the desktop app starts its games through our tiles
+  startAppBridge(addOneTile);
 
   // And the same mark on the highlighted card in the home carousel and grid. Not
   // a React patch: those cards are recycled by a virtual list, nothing stable to hang a child on - see focusBadge.
@@ -1034,6 +1090,7 @@ export default definePlugin(() => {
         console.error("[shelfcloud] could not remove the play menu patch", error);
       }
       stopPlayBar();
+      stopAppBridge();
       // Disconnects the observer AND takes the badge off whatever card it is on -
       // a node left in another window's document outlives the plugin.
       stopFocusBadge();

@@ -646,6 +646,9 @@ export interface SyncCallbacks {
   // tiles, never inside one: a tile is a shortcut, its artwork and its collection
   // entry, and stopping halfway would leave a nameless entry nothing tracks.
   shouldStop?: () => boolean;
+  // Only these tiles, the rest of the library stays like it is. For one game that
+  // has to be there now and can not wait for a whole sync.
+  only?: boolean;
 }
 
 // Bump when the SET of slots we write changes. The fingerprint is built from
@@ -704,8 +707,10 @@ export async function syncLibrary(
   // is set when the wait is over so it stops touching `tracked` beside the loop.
   const strays = { abandoned: false };
   const strayTimer = setTimeout(() => { strays.abandoned = true; }, RPC_TIMEOUT);
-  await withTimeout(adoptStrayShortcuts(tracked, callbacks, strays),
-                    undefined, RPC_TIMEOUT);
+  if (!callbacks.only) {
+    await withTimeout(adoptStrayShortcuts(tracked, callbacks, strays),
+                      undefined, RPC_TIMEOUT);
+  }
   strays.abandoned = true;
   clearTimeout(strayTimer);
 
@@ -738,7 +743,7 @@ export async function syncLibrary(
   const selectionBase = await withTimeout(
     layoutSelectionBase(), undefined, RPC_TIMEOUT)
     .then((r) => (r?.ok && r.base && r.native
-      ? { base: r.base, native: r.native, repair: r.repair === true,
+      ? { base: r.base, native: r.native, repair: r.repair === true && !callbacks.only,
           repairRev: r.repair_rev }
       : undefined))
     .catch(() => undefined);
@@ -775,7 +780,9 @@ export async function syncLibrary(
   // Count the REAL work up front (adds, updates, removals), not every game walked
   // past. Counting all of them made the total disagree with the button ("Add 124
   // playable games"), which reads as a bug though both numbers were right.
-  const toRemove = Object.keys(tracked).filter((key) => !desiredKeys.has(key)).length;
+  const unwanted = callbacks.only
+    ? [] : Object.entries(tracked).filter(([key]) => !desiredKeys.has(key));
+  const toRemove = unwanted.length;
   const toChange = desired.filter((g) => {
     const existing = trackedFor(tracked, g);
     if (!existing) return true;                                  // add
@@ -1036,8 +1043,7 @@ export async function syncLibrary(
   }
 
   await phase("remove unwanted tiles");
-  for (const [key, entry] of Object.entries(tracked)) {
-    if (desiredKeys.has(key)) continue;
+  for (const [key, entry] of unwanted) {
     // A pre-split entry is keyed by game id alone and matches no desired key, so
     // it would be removed here as unwanted, but the tile it names is one the sync
     // just adopted and updated. Skip it while any desired tile still claims that
@@ -1088,7 +1094,7 @@ export async function syncLibrary(
   // `filed`, so it must see the whole sync: a slice can't tell "filed elsewhere"
   // from "not reached yet". A cancelled run is a slice, so pruning it would strip
   // every tile the loop never got to. The next complete run does it instead.
-  if (!result.cancelled) {
+  if (!result.cancelled && !callbacks.only) {
     // Managed means "filed by this sync OR tracked before it". The second half
     // matters: a game dropped from the library is not filed anywhere now and would
     // otherwise sit in its old collection forever. Other apps are the user's own.

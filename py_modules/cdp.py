@@ -126,6 +126,9 @@ class _WebSocket:
                 return payload.decode(errors="replace")
             # ignore ping/pong/continuation, we dont need them
 
+    def wait_forever(self) -> None:
+        self._sock.settimeout(None)
+
     def close(self) -> None:
         try:
             self._sock.close()
@@ -275,24 +278,7 @@ def reload_dismissing_dialogs(ws: "_WebSocket") -> "threading.Thread":
     except Exception:
         pass          # the dialog accept below is the real guarantee
 
-    def pump() -> None:
-        while True:
-            try:
-                message = json.loads(ws.recv_text())
-            except Exception:
-                return            # socket closed at end of session, thats fine
-            if message.get("method") == "Page.javascriptDialogOpening":
-                try:
-                    ws.send_text(json.dumps({
-                        "id": 9009,
-                        "method": "Page.handleJavaScriptDialog",
-                        "params": {"accept": True},
-                    }))
-                except Exception:
-                    return
-
-    thread = threading.Thread(target=pump, name="cdp-reload-drain", daemon=True)
-    thread.start()
+    thread = drain_in_background(ws)
     # Fire and forget: the pump reads the ack. Waiting here would race the pump
     # for the same socket.
     ws.send_text(json.dumps({"id": 2, "method": "Page.reload",
@@ -306,11 +292,24 @@ def drain_in_background(ws: "_WebSocket") -> "threading.Thread":
     Once Page is on, the browser sends an event for every frame and request, for
     hours. Nobody wants them, but if the socket is not read the peer's writes
     back up and the override dies. Daemon, so it never outlives the game.
+
+    Only "leave site?" gets an answer, that is always yes.
     """
+    # a quiet page is normal, without this the reader stops after some seconds and
+    # the question comes on the screen
+    ws.wait_forever()
+
     def pump() -> None:
         while True:
             try:
-                ws.recv_text()
+                message = json.loads(ws.recv_text())
+                if message.get("method") == "Page.javascriptDialogOpening" \
+                        and message.get("params", {}).get("type") == "beforeunload":
+                    ws.send_text(json.dumps({
+                        "id": 9009,
+                        "method": "Page.handleJavaScriptDialog",
+                        "params": {"accept": True},
+                    }))
             except Exception:
                 return            # socket closed at end of session, thats fine
 

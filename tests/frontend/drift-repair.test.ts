@@ -88,4 +88,14 @@ describe("drift repair", () => {
     await expect(syncLibrary([g], settled(g, 3049655099), callbacks())).resolves.toBeDefined();
     expect(apps.SetShortcutExe).not.toHaveBeenCalled();
   });
+
+  it("makes only the one tile that was asked for and leaves the others", async () => {
+    const [asked, other] = [game(743), game(744)];
+    vi.mocked(tilesDrifted).mockResolvedValue({ ok: true, app_ids: [] });
+    const result = await syncLibrary(
+      [asked], settled(other, 3049655098), { ...callbacks(), only: true });
+    expect(apps.AddShortcut).toHaveBeenCalledTimes(1);
+    expect(apps.RemoveShortcut).not.toHaveBeenCalled();
+    expect(result.removed).toBe(0);
+  });
 });

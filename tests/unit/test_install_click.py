@@ -104,6 +104,7 @@ def run(monkeypatch, provider, answer, address=URL):
                         lambda *a: clicks.append(looks[0]))
     monkeypatch.setattr(launcher, "_click_fullscreen_if_needed", lambda *a: None)
     monkeypatch.setattr(launcher, "_press_install_in_steam", steam.append)
+    monkeypatch.setattr(launcher, "_in_background", lambda work, *args: work(*args))
     monkeypatch.setattr(launcher.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(launcher.time, "sleep",
                         lambda s: clock.__setitem__(0, clock[0] + s))
@@ -253,3 +254,22 @@ def test_storage_only_after_install_and_once(monkeypatch):
     clicks = run(monkeypatch, "geforce_now", lambda kind, looks, _:
                  kind in ("install", "storage") or (kind == "play" and looks > 12))
     assert clicks == [6, 7, 13]
+
+
+def test_storage_after_play_too(monkeypatch):
+    clicks = run(monkeypatch, "geforce_now", lambda kind, looks, clicks:
+                 kind == "play" or (kind == "storage" and looks > 4))
+    assert clicks == [1, 5]
+    assert STEAM_WATCHED == ["play.geforcenow.com"]
+
+
+def test_no_storage_after_play_when_the_stream_is_there(monkeypatch):
+    clicks = run(monkeypatch, "geforce_now", lambda kind, looks, clicks:
+                 kind == "play" or (looks > 2 and kind in ("streaming", "storage")))
+    assert clicks == [1]
+    assert STEAM_WATCHED == []
+
+
+def test_other_services_have_no_storage(monkeypatch):
+    assert run(monkeypatch, "boosteroid", lambda kind, *_:
+               kind in ("play", "storage")) == [1]

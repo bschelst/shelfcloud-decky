@@ -46,6 +46,9 @@ class FakeSocket:
             raise cdp.CDPError("nothing to read")
         return self._replies.pop(0)
 
+    def wait_forever(self):
+        pass
+
     def close(self):
         self.closed = True
 
@@ -122,6 +125,19 @@ def test_the_drain_survives_the_socket_closing(fake):
     thread.join(timeout=5)
     assert not thread.is_alive()
     assert thread.daemon
+
+
+def test_leave_site_gets_a_yes_and_an_other_question_nothing(fake):
+    """Also after a long silence, that is when somebody closes the game."""
+    held = cdp.hold_platform("ws://127.0.0.1:9223/x", UA, "Windows")
+    held.sent.clear()
+    waits = []
+    held.wait_forever = lambda: waits.append(True)
+    held._replies = [json.dumps({"method": "Page.javascriptDialogOpening",
+                                 "params": {"type": kind}})
+                     for kind in ("confirm", "beforeunload")]
+    cdp.drain_in_background(held).join(timeout=5)
+    assert waits and [m["params"] for m in held.sent] == [{"accept": True}]
 
 
 # ------------------------------------------------- who gets the override

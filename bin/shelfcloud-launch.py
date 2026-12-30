@@ -35,6 +35,7 @@ import browsers  # noqa: E402
 import display  # noqa: E402
 import weburl  # noqa: E402
 import cdp  # noqa: E402
+import boosteroid_window  # noqa: E402
 import rig_ready  # noqa: E402
 import steam_window  # noqa: E402
 from autoplay import (  # noqa: E402
@@ -54,6 +55,8 @@ CDP_PORT = 9223
 USER_AGENT = "Shelfcloud-Launcher/0.1 (+https://github.com/bschelst/shelfcloud)"
 PAGE_TIMEOUT = 45.0
 CLICK_TIMEOUT = 60.0
+# so long the browser gets to close by itself when the game stops
+CLOSE_TIME = 3.0
 # Looks without a Play button before Install gets pressed, about eight seconds. The
 # page fills in bit by bit, and Play always wins.
 INSTALL_AFTER_LOOKS = 5
@@ -638,10 +641,45 @@ def _press_install_in_steam(marker: str) -> None:
     _watch_page(steam_window.watch, marker, "steam-window")
 
 
+def _in_background(work, *args) -> None:
+    """The controller and the rest have to go on in the meantime."""
+    threading.Thread(target=_safely, args=(work, *args), daemon=True).start()
+
+
+def _press_storage_after_play(ws_url: str, marker: str, storage_js: str,
+                              installed: bool) -> None:
+    """A game that has to be installed can have Play on its page too, and then
+    the choice of the storage comes after that one."""
+    deadline = time.monotonic() + CLICK_TIMEOUT
+    while time.monotonic() < deadline:
+        time.sleep(1.5)
+        try:
+            if not is_same_site(cdp.evaluate(ws_url, "location.href"), marker):
+                continue
+            if cdp.evaluate(ws_url, IS_STREAMING_JS):
+                return
+        except cdp.CDPError:
+            continue                       # the page is changing
+        try:
+            if not _read_hit(cdp.evaluate(ws_url, storage_js, user_gesture=True)):
+                continue
+        except cdp.CDPError as exc:
+            # it can be pressed already, and twice is worse than not
+            log(f"no answer about the storage ({exc})")
+            return
+        log("clicked:continue after Play, storage for one session")
+        if not installed:
+            _press_install_in_steam(marker)
+        return
+
+
 def press_when_ready(url: str, provider: str = "") -> None:
-    """GeForce NOW asks for one more press when the queue is over."""
-    if provider == "geforce_now":
-        _watch_page(rig_ready.watch, urllib.parse.urlsplit(url).netloc, "rig-ready")
+    """GeForce NOW asks for one more press when the queue is over, and Boosteroid
+    has windows about the licence when it installs a game."""
+    watch = {"geforce_now": rig_ready.watch,
+             "boosteroid": boosteroid_window.watch}.get(provider)
+    if watch:
+        _watch_page(watch, urllib.parse.urlsplit(url).netloc, "after-play")
 
 
 def try_autoplay(url: str, provider: str = "") -> None:
@@ -713,6 +751,9 @@ def try_autoplay(url: str, provider: str = "") -> None:
                 _click_fullscreen_if_needed(ws_url)
                 if installed:
                     _press_install_in_steam(marker)
+                if profile.get("install") and not stored:
+                    _in_background(_press_storage_after_play, ws_url, marker,
+                                   storage_js, installed)
                 return
 
             # No Play. One time Install, and then keep looking: Play can come
@@ -850,7 +891,7 @@ def _clear_session_restore(profile: str) -> None:
             pass
 
 
-def _kill_browser(profile: str) -> None:
+def _kill_browser(profile: str, how: int = signal.SIGTERM) -> int:
     """Close only OUR kiosk browser, matched by its own user-data-dir. The
     browser runs in a flatpak sandbox, so killing the launcher's child leaves it
     alive holding the gamepad - that is the orphan that broke the Deck's internal
@@ -859,8 +900,10 @@ def _kill_browser(profile: str) -> None:
 
     An EXACT argv-element match, not a substring: the website tile's profile is
     this one with a `-web` suffix, and a substring match would take it down too.
-    Scans /proc so there is no shell regex to mis-escape. Never raises.
+    Scans /proc so there is no shell regex to mis-escape. Never raises. Gives how
+    many there were.
     """
+    found = 0
     marker = ("--user-data-dir=" + profile).encode()
     me = os.getpid()
     for path in glob.glob("/proc/[0-9]*/cmdline"):
@@ -878,9 +921,23 @@ def _kill_browser(profile: str) -> None:
         if pid == me:
             continue                       # never signal the launcher itself
         try:
-            os.kill(pid, signal.SIGTERM)
+            os.kill(pid, how)
+            found += 1
         except OSError:
             pass
+    return found
+
+
+def _close_browser(profile: str) -> None:
+    """Close it and wait until it is gone. The page can ask "leave site?" and only
+    we answer that, so leaving earlier leaves that question on the screen."""
+    _kill_browser(profile)
+    deadline = time.monotonic() + CLOSE_TIME
+    while time.monotonic() < deadline:
+        if not _kill_browser(profile, 0):      # 0 only looks
+            return
+        time.sleep(0.1)
+    _kill_browser(profile, signal.SIGKILL)
 
 
 def main() -> int:
@@ -964,7 +1021,7 @@ def main() -> int:
     # gamepad, which is exactly how the Deck's internal controller stopped
     # working. Handlers, not just a finally, because SIGTERM skips finally.
     def _on_term(_signum, _frame):
-        _kill_browser(profile)
+        _close_browser(profile)
         os._exit(0)
     for _sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         try:
