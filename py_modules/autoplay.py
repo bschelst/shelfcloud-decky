@@ -455,6 +455,10 @@ PROVIDERS = {
             ':not([data-test-id$="_log_in"])'
         ],
         "setup_url": "https://luna.amazon.com/",
+        # The header of Luna is min-width 1200px and the page does not scroll
+        # sideways, so with less room the settings are off the screen. A bit
+        # more than 1200, for the scrollbar.
+        "min_page_width": 1216,
     },
 }
 

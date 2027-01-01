@@ -151,6 +151,49 @@ def test_no_scale_flag_when_nothing_needs_scaling():
     assert "--window-size=1280,800" in flags
 
 
+def test_a_page_that_needs_more_room_gets_a_smaller_scale():
+    # 1.25 leaves 1024 on a Deck, and the page would be cut off on the right
+    for chosen in ("auto", "1.25", "2.0"):
+        with _at(1280, 800):
+            flags = display.flags(chosen, 1216)
+        assert "--force-device-scale-factor=1.05" in flags
+        assert "--window-size=1219,761" in flags
+
+
+def test_a_page_that_already_fits_keeps_its_scale():
+    for size, scale in (((1920, 1080), 1.25), ((2560, 1440), 1.5), ((3840, 2160), 2.0)):
+        with _at(*size):
+            assert display.resolve("auto", 1216)[3] == scale
+
+
+def test_the_room_for_a_page_never_makes_a_scale_bigger():
+    with _at(1280, 800):
+        assert display.resolve("1.0", 1216)[3] == 1.0
+
+
+def test_a_small_display_is_never_scaled_under_one():
+    with _at(1024, 768):
+        assert display.resolve("auto", 1216)[3] == 1.0
+
+
+def test_the_panel_of_the_deck_reports_itself_on_its_side():
+    # the DRM fallback says 800x1280, the browser is still landscape
+    with _at(800, 1280):
+        assert display.resolve("auto", 1216)[3] == 1.05
+
+
+def test_an_unknown_display_keeps_the_chosen_scale():
+    with _at(0, 0):
+        assert display.resolve("1.5", 1216)[3] == 1.5
+
+
+def test_describe_says_when_the_page_needed_the_room():
+    with _at(1280, 800):
+        line = display.describe("auto", 1216)
+    assert "1.05" in line
+    assert "1216" in line
+
+
 def test_an_undetectable_display_gets_no_window_size():
     # for an unmeasured display, let the browser pick its own size
     with _at(0, 0):

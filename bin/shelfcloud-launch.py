@@ -231,15 +231,15 @@ def configured_scale():
         return "auto"
 
 
-def display_flags() -> list:
+def display_flags(min_page_width: int = 0) -> list:
     """Window size and scale for this display, with a line in the log.
 
     Logged because it is set before the browser paints, so a wrong guess only
     shows up as a wrong-size UI with nothing to say why.
     """
     setting = configured_scale()
-    log("display: " + display.describe(setting))
-    return display.flags(setting)
+    log("display: " + display.describe(setting, min_page_width))
+    return display.flags(setting, min_page_width)
 
 
 def resolve_launch(game_id: str, fallback_url: str, provider: str = "") -> tuple:
@@ -381,7 +381,7 @@ def url_is_acceptable(url, provider: str) -> bool:
 
 
 def build_browser_command(app_id: str, profile: str, url: str, kiosk: bool = True,
-                          user_agent: str = "") -> list:
+                          user_agent: str = "", min_page_width: int = 0) -> list:
     """Chromium command line for one session.
 
     Kiosk is right for streaming and wrong for signing in: a login can bounce
@@ -394,7 +394,7 @@ def build_browser_command(app_id: str, profile: str, url: str, kiosk: bool = Tru
         app_id,
         f"--user-data-dir={profile}",
         f"--remote-debugging-port={CDP_PORT}",
-        *display_flags(),
+        *display_flags(min_page_width),
         "--class=shelfcloud",
         *browsers.BASE_FLAGS,
         *([f"--user-agent={user_agent}"] if user_agent else []),
@@ -1014,7 +1014,8 @@ def main() -> int:
 
     browser = subprocess.Popen(build_browser_command(
         app_id, profile, url, kiosk,
-        user_agent=provider_profile(provider).get("user_agent", "")))
+        user_agent=provider_profile(provider).get("user_agent", ""),
+        min_page_width=provider_profile(provider).get("min_page_width", 0)))
 
     # When Steam closes the game it SIGTERMs this launcher. Take the kiosk
     # browser down with us - otherwise the flatpak app lives on and keeps the

@@ -207,6 +207,57 @@ def test_a_provider_without_an_override_gets_no_flag():
     assert not any(part.startswith("--user-agent") for part in cmd)
 
 
+# ------------------------------------------------- the page has to fit
+
+def _scale_on_a_deck(monkeypatch, provider, kiosk=True):
+    monkeypatch.setattr(launcher.display, "detect", lambda: (1280, 800, "test"))
+    monkeypatch.setattr(launcher, "configured_scale", lambda: "auto")
+    cmd = launcher.build_browser_command(
+        "com.microsoft.Edge", "/profile", "https://luna.amazon.com/", kiosk,
+        min_page_width=launcher.provider_profile(provider).get("min_page_width", 0))
+    return [p for p in cmd if p.startswith("--force-device-scale-factor")]
+
+
+@pytest.mark.parametrize("kiosk", [True, False])
+def test_luna_is_not_cut_off_on_a_deck(monkeypatch, kiosk):
+    """Its header has a min-width of 1200px and does not scroll sideways, so
+    the search and the settings were off the screen. Sign-in window too."""
+    assert _scale_on_a_deck(monkeypatch, "amazon_luna", kiosk) == [
+        "--force-device-scale-factor=1.05"]
+
+
+@pytest.mark.parametrize("provider", ["boosteroid", "geforce_now", "xbox_cloud"])
+def test_the_others_keep_their_scale(monkeypatch, provider):
+    assert _scale_on_a_deck(monkeypatch, provider) == [
+        "--force-device-scale-factor=1.25"]
+
+
+def test_a_real_launch_of_luna_passes_the_room_it_needs(monkeypatch, tmp_path):
+    """Through main(), so the profile of Luna really reaches the browser."""
+    class Opened(Exception):
+        pass
+
+    seen = []
+
+    def popen(cmd, *_args, **_kwargs):
+        seen.extend(cmd)
+        raise Opened    # far enough, the rest waits for a real browser
+
+    url = "https://luna.amazon.com/game/x"
+    monkeypatch.setattr(launcher, "log", lambda _line: None)
+    monkeypatch.setattr(launcher, "configured_scale", lambda: "auto")
+    monkeypatch.setattr(launcher, "resolve_launch", lambda *_: (url, "test"))
+    monkeypatch.setattr(launcher, "wait_for_gamepad", lambda: [])
+    monkeypatch.setattr(launcher.display, "detect", lambda: (1280, 800, "test"))
+    monkeypatch.setattr(launcher.subprocess, "Popen", popen)
+    monkeypatch.setattr(sys, "argv", [
+        "x", "com.microsoft.Edge", str(tmp_path / "profile"),
+        "--game-id", "1", "--provider", "amazon_luna"])
+    with pytest.raises(Opened):
+        launcher.main()
+    assert "--force-device-scale-factor=1.05" in seen
+
+
 # ------------------------------------------- the launcher identifies itself
 
 def test_the_launcher_sends_a_user_agent_to_the_gateway():

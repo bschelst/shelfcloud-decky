@@ -79,8 +79,35 @@ def auto_scale(width: int, height: int) -> float:
     return 1.0
 
 
-def resolve(setting) -> Tuple[int, int, str, float, str]:
+def fit_scale(width: int, height: int, scale: float, min_page_width: int) -> float:
+    """`scale`, lowered when the page would get less room than it needs.
+
+    Never under 1.0 and never higher than asked. The long edge, because the DRM
+    fallback reports the panel of a Deck on its side.
+    """
+    long_edge = max(width, height)
+    if min_page_width <= 0 or long_edge <= 0:
+        return scale
+    # round down, rounding up makes the page just too narrow again
+    widest = int(long_edge / min_page_width * 100) / 100
+    return min(scale, max(1.0, widest))
+
+
+def resolve(setting, min_page_width: int = 0) -> Tuple[int, int, str, float, str]:
     """Everything a caller needs: (width, height, how, scale, why).
+
+    `min_page_width` is the CSS width a site needs before it gets cut off, 0
+    when it does not matter. It also wins from a scale the user has chosen.
+    """
+    width, height, how, wanted, why = _resolve_setting(setting)
+    scale = fit_scale(width, height, wanted, min_page_width)
+    if scale != wanted:
+        why = f"{why}, lowered from {wanted}: page needs {min_page_width}px"
+    return width, height, how, scale, why
+
+
+def _resolve_setting(setting) -> Tuple[int, int, str, float, str]:
+    """What the setting alone asks for, same shape as resolve().
 
     `setting` is what the user chose: "auto", a number, or nothing. An unusable
     value falls back to auto rather than 1.0, and says so in `why`.
@@ -104,16 +131,16 @@ def resolve(setting) -> Tuple[int, int, str, float, str]:
     return width, height, how, scale, "set by you"
 
 
-def describe(setting) -> str:
+def describe(setting, min_page_width: int = 0) -> str:
     """One line for a log or a instellingen panel."""
-    width, height, how, scale, why = resolve(setting)
+    width, height, how, scale, why = resolve(setting, min_page_width)
     size = f"{width}x{height}" if width and height else "unknown"
     return f"{size} via {how}; interface scale {scale} ({why})"
 
 
-def flags(setting) -> List[str]:
+def flags(setting, min_page_width: int = 0) -> List[str]:
     """Chromium flags that size and scale the window for this display."""
-    width, height, _, scale, _ = resolve(setting)
+    width, height, _, scale, _ = resolve(setting, min_page_width)
     out: List[str] = []
     if width and height:
         # --window-size is device-independent px, so divide by scale to keep it
