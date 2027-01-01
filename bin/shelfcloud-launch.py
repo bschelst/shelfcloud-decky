@@ -112,6 +112,14 @@ def _ssl_context():
         return ssl.create_default_context()
 
 
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    """urllib sends the token along to wherever a redirect goes, so we refuse
+    them. None makes it raise, and the launch takes the stored link."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def is_allowed_launch_url(url) -> bool:
     """Is this somewhere a cloud game may really be played?
 
@@ -300,8 +308,9 @@ def resolve_launch(game_id: str, fallback_url: str, provider: str = "") -> tuple
         started = time.monotonic()
         # Verified TLS against the bundled CA bundle: Decky's Python ships its own
         # libssl and has been seen missing roots a Cloudflare host presents.
-        with urllib.request.urlopen(request, timeout=RESOLVE_TIMEOUT,
-                                    context=_ssl_context()) as response:
+        opener = urllib.request.build_opener(
+            urllib.request.HTTPSHandler(context=_ssl_context()), _NoRedirects)
+        with opener.open(request, timeout=RESOLVE_TIMEOUT) as response:
             payload = json.loads(response.read().decode())
         elapsed = int((time.monotonic() - started) * 1000)
     except Exception as exc:
@@ -602,6 +611,16 @@ def _read_hit(result):
     return hit if isinstance(hit, dict) and "clicked" in hit else None
 
 
+# The countries of Amazon with two words at the end. Written out, because names
+# like com.de are for sale to anybody.
+AMAZON_TWO_WORDS = ("com.be", "co.uk", "com.au", "com.br", "com.mx", "com.tr", "co.jp")
+
+
+def _is_amazon_country(ending: str) -> bool:
+    return (ending == "com" or ending in AMAZON_TWO_WORDS
+            or (len(ending) == 2 and ending.isascii() and ending.isalpha()))
+
+
 def is_same_site(address, marker: str) -> bool:
     """Whether the page is still on the site of the game.
 
@@ -617,8 +636,7 @@ def is_same_site(address, marker: str) -> bool:
         return False
     # one site in many countries, like luna.amazon.co.uk
     if marker.endswith("."):
-        return host.startswith(marker) and all(
-            2 <= len(word) <= 3 for word in host[len(marker):].split("."))
+        return host.startswith(marker) and _is_amazon_country(host[len(marker):])
     site = ".".join(marker.split(".")[-2:])
     return host == site or host.endswith("." + site)
 

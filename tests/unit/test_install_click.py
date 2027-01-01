@@ -129,7 +129,12 @@ def test_nothing_is_pressed_on_an_other_site(monkeypatch, address):
 @pytest.mark.parametrize("address,marker,same", [
     ("https://play.xbox.com/play", "www.xbox.com", True),
     ("https://luna.amazon.com.be/game/a", "luna.amazon.", True),
+    ("https://luna.amazon.co.uk/game/a", "luna.amazon.", True),
+    ("https://luna.amazon.de/game/a", "luna.amazon.", True),
     ("https://luna.amazon.evil.com/", "luna.amazon.", False),
+    ("https://luna.amazon.abc.de/", "luna.amazon.", False),
+    ("https://luna.amazon.com.de/", "luna.amazon.", False),
+    ("https://luna.amazon.xyz/", "luna.amazon.", False),
     ("https://notxbox.com/", "www.xbox.com", False),
     ("https://[bad", "www.xbox.com", False),
 ])

@@ -116,6 +116,9 @@ def test_a_game_on_a_private_address_is_refused_by_the_https_rule():
     "https://user:pass@evil.example/",
     "https://example.com\\evil.example/",
     "http://0x7f.0.0.1/",
+    "http://127.0.0.0x1/",
+    "http://192.168.1.0X1/admin",
+    "http://127.0.0.0x/",
 ])
 def test_making_a_shortcut_and_opening_it_reach_the_same_verdict(url):
     """A page entry becomes a tile if and only if the launcher would open it.

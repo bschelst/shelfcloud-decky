@@ -68,6 +68,9 @@ def test_the_users_own_network_is_out_of_reach(url):
 
 @pytest.mark.parametrize("url", [
     "http://0x7f.0.0.1/",
+    "http://127.0.0.0x1/",
+    "http://192.168.1.0X1/admin",
+    "http://127.0.0.0x/",
     "http://0177.0.0.1/",
     "http://127.1/",
     "http://2130706433/",

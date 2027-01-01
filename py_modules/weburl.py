@@ -9,6 +9,7 @@ server can be compromised; this is what makes it safe.
 """
 
 import ipaddress
+import re
 import urllib.parse
 
 # Providers whose tiles open a page. Their URLs use the rule below; everything
@@ -42,7 +43,11 @@ def _host_is_public(host: str) -> bool:
     # here while Chromium still sends them to 127.0.0.1.
     if "." not in lowered or "_" in lowered:
         return False
-    return any(c.isalpha() for c in lowered.rsplit(".", 1)[-1])
+    last = lowered.rsplit(".", 1)[-1]
+    # a browser reads 127.0.0.0x1 as a number too, letter or not
+    if re.fullmatch(r"0x[0-9a-f]*", last):
+        return False
+    return any(c.isalpha() for c in last)
 
 
 def is_allowed_website_url(url) -> bool:

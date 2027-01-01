@@ -228,7 +228,7 @@ def test_a_hostile_url_from_the_gateway_falls_back_instead_of_opening(tmp_path):
         response.__enter__ = lambda s: s
         response.__exit__ = lambda *a: False
         response.read.return_value = b'{"launch_url": "https://evil.example/phish"}'
-        net.request.urlopen.return_value = response
+        net.request.build_opener.return_value.open.return_value = response
         # the validator needs urlsplit, so keep the real parser
         net.parse = __import__("urllib.parse", fromlist=["parse"])
 
@@ -236,6 +236,42 @@ def test_a_hostile_url_from_the_gateway_falls_back_instead_of_opening(tmp_path):
 
     assert url == good
     assert "refused" in source
+
+
+def test_the_token_does_not_follow_a_redirect(tmp_path, monkeypatch):
+    """urllib sends Authorization along to the new place, so we never go."""
+    import http.server
+    import threading
+    asked = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            asked.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", "/elsewhere")
+            self.end_headers()
+
+        def do_GET(self):
+            asked.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *_args):
+            pass
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(launcher, "SETTINGS_FILE", settings(tmp_path))
+        monkeypatch.setattr(launcher, "GATEWAY",
+                            f"http://127.0.0.1:{server.server_port}")
+        good = "https://www.xbox.com/play"
+        assert launcher.resolve_launch("42", good) == (good, "baked-in")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert asked == ["/api/me/launch/42"]
 
 
 def test_the_gateway_address_is_the_constant_not_a_setting(tmp_path):

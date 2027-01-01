@@ -767,18 +767,18 @@ class Plugin:
     @staticmethod
     def _write_json(path: str, data: Dict) -> None:
         # Write-then-rename so a crash mid-write cant leave unreadable state.
-        temporary = path + ".tmp"
-        with open(temporary, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2)
-
         # 0600, because settings.json holds the bearer token. Decky drops to
         # `deck` for all plugin backends, so at the default 0644 any other plugin
-        # could read this file and walk off with the credential. Set on the temp
-        # file before the rename so the final file is never briefly world-readable.
-        try:
-            os.chmod(temporary, 0o600)
-        except OSError:
-            pass
+        # could read this file and walk off with the credential. Private before
+        # the first byte goes in, also when a crash left an old .tmp behind.
+        temporary = path + ".tmp"
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            try:
+                os.fchmod(handle.fileno(), 0o600)
+            except OSError:
+                pass
+            json.dump(data, handle, indent=2)
         os.replace(temporary, path)
 
     def _gateway(self) -> str:

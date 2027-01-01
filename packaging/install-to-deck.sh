@@ -30,7 +30,7 @@ if [ -f "${STAGING}/settings.json" ] && ! sudo test -f "${SETTINGS_DIR}/settings
     sudo mkdir -p "${SETTINGS_DIR}"
     sudo cp "${STAGING}/settings.json" "${SETTINGS_DIR}/settings.json"
     sudo chown -R deck:deck "${SETTINGS_DIR}"
-    echo "Seeded settings: $(cat "${STAGING}/settings.json")"
+    echo "Seeded settings."
 else
     echo "Kept existing settings (sign-in preserved)."
 fi

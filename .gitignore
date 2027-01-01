@@ -9,6 +9,12 @@ venv/
 
 # Local secrets / device-specific config
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.jks
 settings.json
 # scripting
 .cl*

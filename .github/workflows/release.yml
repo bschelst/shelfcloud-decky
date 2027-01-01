@@ -14,15 +14,15 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
         with:
           version: 9
 
@@ -43,7 +43,7 @@ jobs:
       # it — and it failed on "No module named pytest" rather than on anything
       # in the plugin.
       - name: Setup Python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.11"
 
@@ -51,7 +51,7 @@ jobs:
         # urllib3 too: the connection pool needs it and one test checks the pool
         # really reuses a connection. Without it the runner has no pool and the
         # test sees 40 handshakes instead of 1, so the release fails on it.
-        run: python3 -m pip install --disable-pip-version-check pytest urllib3
+        run: python3 -m pip install --disable-pip-version-check pytest==9.2.0 urllib3==2.8.1
 
       - name: Test backend
         # Bounded so a hanging test fails in minutes with its output, instead
@@ -89,7 +89,7 @@ jobs:
           git tag -l --format='%(contents)' "${TAG}" > release_body.md
 
       - name: Create release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           files: |
             shelfcloud-decky-*.zip
