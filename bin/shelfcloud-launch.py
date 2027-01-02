@@ -36,6 +36,7 @@ import display  # noqa: E402
 import weburl  # noqa: E402
 import cdp  # noqa: E402
 import boosteroid_window  # noqa: E402
+import mark_owned  # noqa: E402
 import rig_ready  # noqa: E402
 import steam_window  # noqa: E402
 from autoplay import (  # noqa: E402
@@ -250,6 +251,47 @@ def display_flags(min_page_width: int = 0) -> list:
     return display.flags(setting, min_page_width)
 
 
+def _ask_gateway(path: str, token: str, data=None):
+    """One answer of the gateway, raises when there is none."""
+    request = urllib.request.Request(
+        GATEWAY + path,
+        data=data,
+        method="GET" if data is None else "POST",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json",
+            # Without this, urllib sends "Python-urllib/3.x" and the proxy
+            # answers 403 before the app sees it. Any other User-Agent gets
+            # through and a bad token gets a normal 401.
+            "User-Agent": USER_AGENT,
+        },
+    )
+    # Verified TLS against the bundled CA bundle: Decky's Python ships its own
+    # libssl and has been seen missing roots a Cloudflare host presents.
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPSHandler(context=_ssl_context()), _NoRedirects)
+    with opener.open(request, timeout=RESOLVE_TIMEOUT) as response:
+        return json.loads(response.read().decode())
+
+
+def game_is_theirs(game_id: str, provider: str) -> bool:
+    """Whether it is free or in their Steam library. No when nobody can tell."""
+    try:
+        with open(SETTINGS_FILE, encoding="utf-8") as handle:
+            token = json.load(handle).get("api_token")
+        if not token:
+            return False
+        games = _ask_gateway("/api/me/library?shelf=all", token)["games"]
+        game = next((one for one in games if str(one.get("id")) == game_id), None)
+        if game is None:
+            return False
+        owned = _ask_gateway("/api/me/steam-library", token)["owned"]
+        return mark_owned.is_theirs(game, owned, provider)
+    except Exception as exc:  # never let automation break the launch
+        log(f"could not ask which games you have ({type(exc).__name__}: {exc})")
+        return False
+
+
 def resolve_launch(game_id: str, fallback_url: str, provider: str = "") -> tuple:
     """Ask the gateway where this game launches right now.
 
@@ -289,29 +331,11 @@ def resolve_launch(game_id: str, fallback_url: str, provider: str = "") -> tuple
         # The provider goes WITH the request. Without it the gateway picks by its
         # own ranking, wrong when a game has one tile per service: three Fortnite
         # tiles share a game_id and would all open the same service.
-        endpoint = f"{gateway}/api/me/launch/{game_id}"
+        path = f"/api/me/launch/{game_id}"
         if provider:
-            endpoint += "?provider=" + urllib.parse.quote(provider, safe="")
-        request = urllib.request.Request(
-            endpoint,
-            data=b"",
-            method="POST",
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/json",
-                # Without this, urllib sends "Python-urllib/3.x" and the proxy
-                # answers 403 before the app sees it. Any other User-Agent gets
-                # through and a bad token gets a normal 401.
-                "User-Agent": USER_AGENT,
-            },
-        )
+            path += "?provider=" + urllib.parse.quote(provider, safe="")
         started = time.monotonic()
-        # Verified TLS against the bundled CA bundle: Decky's Python ships its own
-        # libssl and has been seen missing roots a Cloudflare host presents.
-        opener = urllib.request.build_opener(
-            urllib.request.HTTPSHandler(context=_ssl_context()), _NoRedirects)
-        with opener.open(request, timeout=RESOLVE_TIMEOUT) as response:
-            payload = json.loads(response.read().decode())
+        payload = _ask_gateway(path, token, b"")
         elapsed = int((time.monotonic() - started) * 1000)
     except Exception as exc:
         # Tell "gateway said no" apart from "gateway not there": a 401 needs a
@@ -700,7 +724,7 @@ def press_when_ready(url: str, provider: str = "") -> None:
         _watch_page(watch, urllib.parse.urlsplit(url).netloc, "after-play")
 
 
-def try_autoplay(url: str, provider: str = "") -> None:
+def try_autoplay(url: str, provider: str = "", game_id: str = "") -> None:
     """Press Play once the game page is up. Best effort — never fatal.
 
     If anything here fails the user just presses Play themselves, same as before.
@@ -737,6 +761,10 @@ def try_autoplay(url: str, provider: str = "") -> None:
                   if profile.get("install") else "")
     storage_js = CLICK_STORAGE_JS % {"words": json.dumps(STORAGE_WORDS),
                                      "deny_phrases": json.dumps(DENY_PHRASES)}
+    marker_of_owned = None
+    if provider == "geforce_now" and game_id:
+        marker_of_owned = mark_owned.Marker(
+            lambda: game_is_theirs(game_id, provider), log)
     stored = False
     looks = 0
     installed = False
@@ -762,7 +790,20 @@ def try_autoplay(url: str, provider: str = "") -> None:
                       "so this is a one-off. Games launch straight in afterwards.")
                 return
 
-            hit = _read_hit(cdp.evaluate(ws_url, click_js))
+            # Their window is on top of Play, so that goes first
+            owned = None
+            if marker_of_owned:
+                owned = marker_of_owned.read(cdp.evaluate(ws_url, mark_owned.script()))
+            in_window = owned == "busy" or (owned and owned["step"] != "open")
+
+            hit = None if in_window else _read_hit(cdp.evaluate(ws_url, click_js))
+            if not hit and owned:
+                if owned != "busy" and marker_of_owned.may_press(owned["step"]):
+                    cdp.dispatch_click(ws_url, owned["x"], owned["y"])
+                    log(f"marking the game as owned: {owned['step']}")
+                    deadline = time.monotonic() + CLICK_TIMEOUT
+                time.sleep(1.5)
+                continue
             if hit:
                 cdp.dispatch_click(ws_url, hit["x"], hit["y"])
                 log(f"clicked:{hit['clicked']}")
@@ -1068,7 +1109,7 @@ def main() -> int:
     if autoplay:
         try:
             press_when_ready(url, provider)
-            try_autoplay(url, provider)
+            try_autoplay(url, provider, game_id)
         except Exception as exc:  # never let automation break the launch
             log(f"autoplay failed, continuing: {exc}")
 

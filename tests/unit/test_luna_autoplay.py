@@ -265,6 +265,7 @@ def test_the_launcher_sends_a_user_agent_to_the_gateway():
     invisibly: the launcher falls back to the stored URL and the game still
     starts, so no launch was ever resolved live or counted."""
     import inspect
-    source = inspect.getsource(launcher.resolve_launch)
+    assert "_ask_gateway(" in inspect.getsource(launcher.resolve_launch)
+    source = inspect.getsource(launcher._ask_gateway)
     assert '"User-Agent"' in source
     assert "Python-urllib" not in launcher.USER_AGENT
