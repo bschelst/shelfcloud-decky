@@ -44,14 +44,14 @@ def test_the_gateway_tells_what_they_have(monkeypatch, tmp_path):
     assert launcher.game_is_theirs("7", "geforce_now") is False
 
 
-def run(monkeypatch, pages, theirs=True, provider="geforce_now"):
+def run(monkeypatch, pages, theirs=True, provider="geforce_now", elsewhere=False):
     """Every press goes to the next page. A page is (their button, is Play there)."""
     clock, pressed, asked = [0.0], [], []
 
     def evaluate(_ws, script, **_options):
         mark, play = pages[min(len(pressed), len(pages) - 1)]
         if script == "location.href":
-            return URL
+            return URL + ("&other" if pressed and elsewhere else "")
         if script == launcher.mark_owned.script():
             return mark if mark in ("busy", "not-found") else json.dumps(
                 {"step": mark, "x": mark, "y": 0})
@@ -88,6 +88,10 @@ def test_all_the_windows_and_then_play(monkeypatch):
 
 def test_a_game_they_do_not_have_is_left_alone(monkeypatch):
     assert run(monkeypatch, [("open", False)], theirs=False) == ([], ["7"])
+
+
+def test_an_other_game_needs_its_own_answer(monkeypatch):
+    assert run(monkeypatch, [("open", False)], elsewhere=True) == (["open"], ["7"])
 
 
 def test_play_under_their_window_is_not_pressed(monkeypatch):
@@ -128,3 +132,14 @@ def test_reading_is_a_get(monkeypatch, data, method):
     assert launcher._ask_gateway("/api/me/steam-library", "t", data) == {"owned": []}
     assert sent == [(method, launcher.GATEWAY + "/api/me/steam-library",
                      launcher.RESOLVE_TIMEOUT)]
+
+
+def test_the_address_may_change_until_the_button_is_there():
+    marker = launcher.mark_owned.Marker(lambda: True, lambda _text: None)
+    marker.stay_on("a", False)
+    marker.stay_on("b", True)
+    assert marker.may_press("open")
+    marker.stay_on("b", False)
+    assert marker.may_press("store")
+    marker.stay_on("c", True)
+    assert not marker.may_press("open")

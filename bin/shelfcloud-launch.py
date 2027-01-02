@@ -772,7 +772,8 @@ def try_autoplay(url: str, provider: str = "", game_id: str = "") -> None:
     deadline = time.monotonic() + CLICK_TIMEOUT
     while time.monotonic() < deadline:
         try:
-            if not is_same_site(cdp.evaluate(ws_url, "location.href"), marker):
+            address = cdp.evaluate(ws_url, "location.href")
+            if not is_same_site(address, marker):
                 time.sleep(1.5)
                 continue
 
@@ -795,6 +796,8 @@ def try_autoplay(url: str, provider: str = "", game_id: str = "") -> None:
             if marker_of_owned:
                 owned = marker_of_owned.read(cdp.evaluate(ws_url, mark_owned.script()))
             in_window = owned == "busy" or (owned and owned["step"] != "open")
+            if marker_of_owned and not in_window:
+                marker_of_owned.stay_on(address, bool(owned))
 
             hit = None if in_window else _read_hit(cdp.evaluate(ws_url, click_js))
             if not hit and owned:

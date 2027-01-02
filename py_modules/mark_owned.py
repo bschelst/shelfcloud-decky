@@ -221,6 +221,17 @@ class Marker:
         self._ask, self._log = ask, log
         self._allowed = None
         self._pressed = []
+        self._page = None
+
+    def stay_on(self, page, there: bool) -> None:
+        """The answer is about the game of this page, an other one needs its own."""
+        if self._page is None:
+            # the address still changes while the page loads, so from the button on
+            self._page = page if there else None
+            return
+        if self._page != page and self._allowed is not False:
+            self._log("the page is an other one now, so Mark as owned is up to you")
+            self._allowed = False
 
     def read(self, answer):
         """The button that is there, "busy" when their window has nothing for us,
